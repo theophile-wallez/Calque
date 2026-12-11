@@ -14,14 +14,12 @@ import {
   Layers,
   Link2,
   LogIn,
-  MapPin,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
   Sliders,
   Trash2,
-  Volume2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
@@ -39,11 +37,26 @@ import { DEFAULT_SETTINGS, DEFAULT_URL_RULES } from '../shared/types';
 import { matchUrlToPr, testUrlRule } from '../shared/url-matcher';
 
 const EASE_OUT = [0.23, 1, 0.32, 1] as const;
-const PILL_SPRING = { type: 'spring', duration: 0.28, bounce: 0.1 } as const;
-const TAB_SPRING = { type: 'spring', duration: 0.3, bounce: 0.1 } as const;
-const TOAST_SPRING = { type: 'spring', duration: 0.32, bounce: 0.14 } as const;
-const RULE_LAYOUT_SPRING = { type: 'spring', duration: 0.3, bounce: 0.08 } as const;
+const PILL_SPRING = { type: 'spring', duration: 0.26, bounce: 0.08 } as const;
+const TOAST_SPRING = { type: 'spring', duration: 0.28, bounce: 0.1 } as const;
+const RULE_LAYOUT_SPRING = { type: 'spring', duration: 0.28, bounce: 0.06 } as const;
 const PERSONAS = ['Designer', 'Developer'] as const;
+
+const APP_VERSION = typeof __PINPR_VERSION__ !== 'undefined' ? __PINPR_VERSION__ : '0.2.0';
+
+type SectionId = 'github' | 'preview-urls' | 'linear' | 'behavior' | 'shortcuts';
+
+const NAV_SECTIONS: ReadonlyArray<{
+  id: SectionId;
+  label: string;
+  Icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
+}> = [
+  { id: 'github', label: 'GitHub', Icon: KeyRound },
+  { id: 'preview-urls', label: 'Preview URLs', Icon: Link2 },
+  { id: 'linear', label: 'Linear', Icon: Layers },
+  { id: 'behavior', label: 'Behavior', Icon: Sliders },
+  { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard },
+];
 
 interface RuntimeOkResponse {
   ok: true;
@@ -106,6 +119,7 @@ const IDE_OPTIONS: Array<{ label: string; value: IdeScheme }> = [
 
 const KEYBOARD_SHORTCUTS = [
   { key: 'C', label: 'Toggle Pin mode (drag for area pin)' },
+  { key: 'A', label: 'Toggle Draw mode (shapes, arrows, freehand)' },
   { key: 'Alt+F', label: 'Freeze dropdowns & hover states' },
   { key: 'S', label: 'Toggle Slow-Motion (Shift+S cycles 0.5× / 0.25× / 0.1×)' },
   { key: 'R', label: 'Record motion & frame drops' },
@@ -118,6 +132,7 @@ const KEYBOARD_SHORTCUTS = [
 
 export function Options(): React.ReactElement {
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
+  const [activeSection, setActiveSection] = useState<SectionId>('github');
   const [authTab, setAuthTab] = useState<AuthTab>('device');
 
   // PAT auth state
@@ -222,6 +237,54 @@ export function Options(): React.ReactElement {
       }
     };
   }, [stopDevicePolling]);
+
+  // Scroll-spy for sidebar navigation
+  useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') return;
+
+    const elements = NAV_SECTIONS.map((sec) => document.getElementById(`section-${sec.id}`)).filter(
+      (el): el is HTMLElement => el !== null
+    );
+    if (elements.length === 0) return;
+
+    const visible = new Set<SectionId>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = entry.target.id.replace(/^section-/, '') as SectionId;
+          if (entry.isIntersecting) {
+            visible.add(id);
+          } else {
+            visible.delete(id);
+          }
+        }
+        const firstVisible = NAV_SECTIONS.find((sec) => visible.has(sec.id));
+        if (firstVisible) {
+          setActiveSection(firstVisible.id);
+        }
+      },
+      { rootMargin: '-12% 0px -65% 0px', threshold: 0 }
+    );
+
+    for (const el of elements) {
+      observer.observe(el);
+    }
+
+    return () => observer.disconnect();
+  }, []);
+
+  const handleJumpToSection = (id: SectionId) => {
+    setActiveSection(id);
+    const el = document.getElementById(`section-${id}`);
+    if (!el) return;
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      block: 'start',
+    });
+  };
 
   // ---- Section 1: GitHub Authentication (Device Flow + PAT) ----
   const handleOAuthClientIdChange = (nextVal: string) => {
@@ -439,7 +502,42 @@ export function Options(): React.ReactElement {
     flashSaved('Disconnected');
   };
 
-  // ---- Section 2: Linear Integration ----
+  // ---- Section 2: URL Rules ----
+  const updateRule = (id: string, patch: Partial<UrlRule>) => {
+    const nextRules = settings.urlRules.map((rule) =>
+      rule.id === id ? { ...rule, ...patch } : rule
+    );
+    setSettings((prev) => ({ ...prev, urlRules: nextRules }));
+    void persistPartial({ urlRules: nextRules }, 'Rules saved');
+  };
+
+  const handleAddRule = () => {
+    const newRule: UrlRule = {
+      id: `rule-${Date.now().toString(36)}`,
+      name: 'Custom Preview Rule',
+      enabled: true,
+      pattern: 'https?://pr-(?<pr>\\d+)\\.preview\\.example\\.com',
+      defaultOwner: '',
+      defaultRepo: '',
+    };
+    const nextRules = [...settings.urlRules, newRule];
+    setSettings((prev) => ({ ...prev, urlRules: nextRules }));
+    void persistPartial({ urlRules: nextRules }, 'Rule added');
+  };
+
+  const handleDeleteRule = (id: string) => {
+    const nextRules = settings.urlRules.filter((r) => r.id !== id);
+    setSettings((prev) => ({ ...prev, urlRules: nextRules }));
+    void persistPartial({ urlRules: nextRules }, 'Rule deleted');
+  };
+
+  const handleResetDefaultRules = () => {
+    const defaults = DEFAULT_URL_RULES.map((r) => ({ ...r }));
+    setSettings((prev) => ({ ...prev, urlRules: defaults }));
+    void persistPartial({ urlRules: defaults }, 'Defaults restored');
+  };
+
+  // ---- Section 3: Linear Integration ----
   const handleLinearSlugChange = (val: string) => {
     setLinearSlugInput(val);
     setSettings((prev) => ({ ...prev, linearWorkspaceSlug: val }));
@@ -506,41 +604,6 @@ export function Options(): React.ReactElement {
     }
   };
 
-  // ---- Section 3: URL Rules ----
-  const updateRule = (id: string, patch: Partial<UrlRule>) => {
-    const nextRules = settings.urlRules.map((rule) =>
-      rule.id === id ? { ...rule, ...patch } : rule
-    );
-    setSettings((prev) => ({ ...prev, urlRules: nextRules }));
-    void persistPartial({ urlRules: nextRules }, 'Rules saved');
-  };
-
-  const handleAddRule = () => {
-    const newRule: UrlRule = {
-      id: `rule-${Date.now().toString(36)}`,
-      name: 'Custom Preview Rule',
-      enabled: true,
-      pattern: 'https?://pr-(?<pr>\\d+)\\.preview\\.example\\.com',
-      defaultOwner: '',
-      defaultRepo: '',
-    };
-    const nextRules = [...settings.urlRules, newRule];
-    setSettings((prev) => ({ ...prev, urlRules: nextRules }));
-    void persistPartial({ urlRules: nextRules }, 'Rule added');
-  };
-
-  const handleDeleteRule = (id: string) => {
-    const nextRules = settings.urlRules.filter((r) => r.id !== id);
-    setSettings((prev) => ({ ...prev, urlRules: nextRules }));
-    void persistPartial({ urlRules: nextRules }, 'Rule deleted');
-  };
-
-  const handleResetDefaultRules = () => {
-    const defaults = DEFAULT_URL_RULES.map((r) => ({ ...r }));
-    setSettings((prev) => ({ ...prev, urlRules: defaults }));
-    void persistPartial({ urlRules: defaults }, 'Defaults restored');
-  };
-
   // Live URL Regex Tester results
   const liveMatch = useMemo(() => {
     if (!testUrl.trim()) {
@@ -573,7 +636,7 @@ export function Options(): React.ReactElement {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="options-page">
+      <div className="settings-shell">
         {/* Floating Saved status pill */}
         <AnimatePresence>
           {savedToast && (
@@ -581,948 +644,1006 @@ export function Options(): React.ReactElement {
               key="saved-status-pill"
               className="saved-pill"
               role="status"
-              initial={{ opacity: 0, y: -8, scale: 0.94 }}
+              initial={{ opacity: 0, y: -8, scale: 0.96 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -6, scale: 0.96 }}
               transition={TOAST_SPRING}
             >
-              <CheckCircle2 size={14} />
+              <span className="saved-pill-icon" aria-hidden="true">
+                <CheckCircle2 size={14} />
+              </span>
               <span>{savedToast}</span>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Header */}
-        <header className="top-header">
-          <div className="brand">
+        {/* Left Sidebar */}
+        <aside className="settings-sidebar" aria-label="Settings navigation">
+          <div className="sidebar-brand">
             <div className="brand-mark" aria-hidden="true">
-              <MapPin size={20} color="#ffffff" strokeWidth={2.5} />
+              <Layers size={13} strokeWidth={2.2} />
+              <span className="brand-dot" />
             </div>
-            <div>
-              <h1 className="brand-title">Calque Settings</h1>
-              <p className="brand-subtitle">
+            <div className="brand-text">
+              <span className="brand-name">Calque</span>
+              <span className="brand-sub">Settings</span>
+            </div>
+          </div>
+
+          <div className="sidebar-group-label">Configuration</div>
+          <nav className="sidebar-nav" role="navigation" aria-label="Settings sections">
+            {NAV_SECTIONS.map(({ id, label, Icon }) => {
+              const isActive = activeSection === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
+                  aria-current={isActive ? 'location' : undefined}
+                  onClick={() => handleJumpToSection(id)}
+                >
+                  <Icon size={15} strokeWidth={1.9} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="sidebar-footer">
+            <div className="sidebar-status">
+              <span
+                className={`status-dot ${settings.githubUser ? 'connected' : ''}`}
+                aria-hidden="true"
+              />
+              <span className="sidebar-status-label">
+                {settings.githubUser ? `@${settings.githubUser.login}` : 'Not connected'}
+              </span>
+            </div>
+            <span className="sidebar-version">v{APP_VERSION}</span>
+          </div>
+        </aside>
+
+        {/* Right Main Content */}
+        <main className="settings-main">
+          <div className="settings-container">
+            <header className="page-header">
+              <h1 className="page-title">Settings</h1>
+              <p className="page-subtitle">
                 Zero-backend DOM design review synced directly to GitHub Pull Requests.
               </p>
-            </div>
-          </div>
-        </header>
+            </header>
 
-        {/* Section 1: GitHub Authentication */}
-        <section className="section-card">
-          <div className="section-header">
-            <div>
-              <h2 className="section-title-row">
-                <span className="section-icon">
-                  <KeyRound size={17} />
-                </span>
-                <span>GitHub Authentication</span>
-              </h2>
-              <p className="section-desc">
-                Authenticate directly with the GitHub API from your browser — your token never
-                leaves <span className="inline-code">chrome.storage.local</span>.
-              </p>
-            </div>
-          </div>
+            {/* Section 1: GitHub Authentication */}
+            <section id="section-github" className="settings-section">
+              <div className="settings-section-head">
+                <div className="settings-section-heading">
+                  <h2 className="settings-section-title">GitHub</h2>
+                  <p className="settings-section-desc">
+                    Authenticate directly with the GitHub API from your browser. Credentials never
+                    leave <span className="inline-code">chrome.storage.local</span>.
+                  </p>
+                </div>
+              </div>
 
-          <div className="section-body">
-            <AnimatePresence initial={false}>
-              {settings.githubUser && (
-                <motion.div
-                  key="github-connected-box"
-                  className="connected-box"
-                  initial={{ opacity: 0, y: -6, scale: 0.985 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.985 }}
-                  transition={{ duration: 0.2, ease: EASE_OUT }}
-                >
-                  <div className="connected-user">
-                    <img
-                      src={settings.githubUser.avatarUrl}
-                      alt={settings.githubUser.login}
-                      className="connected-avatar"
-                    />
-                    <div>
-                      <div className="connected-name">
-                        @{settings.githubUser.login}
-                        {settings.githubUser.name ? ` (${settings.githubUser.name})` : ''}
-                      </div>
-                      <div className="connected-meta">Connected to GitHub API</div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => void handleClearToken()}
-                  >
-                    <Trash2 size={13} />
-                    <span>Disconnect</span>
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            {/* Auth method toggle */}
-            <div className="auth-tabs" role="tablist" aria-label="GitHub authentication method">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authTab === 'device'}
-                className={`auth-tab ${authTab === 'device' ? 'active' : ''}`}
-                onClick={() => {
-                  setAuthTab('device');
-                  setAuthError(null);
-                }}
-              >
-                {authTab === 'device' && (
-                  <motion.span
-                    layoutId="options-auth-tab"
-                    className="auth-tab-pill"
-                    style={{ borderRadius: 8 }}
-                    transition={TAB_SPRING}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="auth-tab-content">
-                  <LogIn size={14} />
-                  <span>GitHub Device Flow</span>
-                  <span className="rec-badge">Recommended · zero PAT</span>
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={authTab === 'pat'}
-                className={`auth-tab ${authTab === 'pat' ? 'active' : ''}`}
-                onClick={() => {
-                  setAuthTab('pat');
-                  setAuthError(null);
-                }}
-              >
-                {authTab === 'pat' && (
-                  <motion.span
-                    layoutId="options-auth-tab"
-                    className="auth-tab-pill"
-                    style={{ borderRadius: 8 }}
-                    transition={TAB_SPRING}
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="auth-tab-content">
-                  <KeyRound size={14} />
-                  <span>Personal Access Token (PAT)</span>
-                </span>
-              </button>
-            </div>
-
-            <AnimatePresence mode="wait" initial={false}>
-              {authTab === 'device' ? (
-                <motion.div
-                  key="auth-panel-device"
-                  className="auth-panel"
-                  initial={{ opacity: 0, y: 6, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.2, ease: EASE_OUT }}
-                >
-                  <form onSubmit={(e) => void handleStartDeviceFlow(e)}>
-                    <label htmlFor="github-oauth-client-id" className="field-label">
-                      GitHub OAuth App Client ID
-                    </label>
-                    <div className="input-group">
-                      <div className="input-wrap">
-                        <input
-                          id="github-oauth-client-id"
-                          type="text"
-                          className="text-input mono"
-                          placeholder="Ov23li..."
-                          value={oauthClientIdInput}
-                          onChange={(e) => handleOAuthClientIdChange(e.target.value)}
-                          autoComplete="off"
+              <div className="settings-group">
+                <AnimatePresence initial={false}>
+                  {settings.githubUser && (
+                    <motion.div
+                      key="github-connected-row"
+                      className="settings-row"
+                      initial={{ opacity: 0, y: -4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.18, ease: EASE_OUT }}
+                    >
+                      <div className="connected-user">
+                        <img
+                          src={settings.githubUser.avatarUrl}
+                          alt={settings.githubUser.login}
+                          className="connected-avatar"
                         />
+                        <div>
+                          <div className="connected-name">
+                            <span>@{settings.githubUser.login}</span>
+                            {settings.githubUser.name && (
+                              <span className="connected-fullname">{settings.githubUser.name}</span>
+                            )}
+                          </div>
+                          <div className="connected-meta">
+                            <span className="status-dot connected" aria-hidden="true" />
+                            <span>Connected to GitHub API</span>
+                          </div>
+                        </div>
                       </div>
                       <button
-                        type="submit"
-                        className="btn btn-primary"
-                        disabled={
-                          startingDeviceFlow ||
-                          !oauthClientIdInput.trim() ||
-                          Boolean(deviceSession)
-                        }
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        onClick={() => void handleClearToken()}
                       >
-                        {startingDeviceFlow ? (
-                          <>
-                            <RefreshCw size={14} className="spin" />
-                            <span>Starting...</span>
-                          </>
-                        ) : (
-                          <>
-                            <LogIn size={14} />
-                            <span>Sign in with GitHub</span>
-                          </>
+                        <Trash2 size={13} />
+                        <span>Disconnect</span>
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Authentication method</div>
+                    <div className="settings-row-desc">
+                      Use GitHub Device Flow for zero-PAT onboarding or paste a fine-grained token.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
+                    <div
+                      className="segmented"
+                      role="tablist"
+                      aria-label="GitHub authentication method"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={authTab === 'device'}
+                        className={authTab === 'device' ? 'active' : ''}
+                        onClick={() => {
+                          setAuthTab('device');
+                          setAuthError(null);
+                        }}
+                      >
+                        {authTab === 'device' && (
+                          <motion.span
+                            layoutId="options-auth-tab"
+                            className="segmented-pill"
+                            style={{ borderRadius: 6 }}
+                            transition={PILL_SPRING}
+                            aria-hidden="true"
+                          />
                         )}
+                        <span className="segmented-label">
+                          <span>Device Flow</span>
+                          <span className="rec-badge">Recommended</span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={authTab === 'pat'}
+                        className={authTab === 'pat' ? 'active' : ''}
+                        onClick={() => {
+                          setAuthTab('pat');
+                          setAuthError(null);
+                        }}
+                      >
+                        {authTab === 'pat' && (
+                          <motion.span
+                            layoutId="options-auth-tab"
+                            className="segmented-pill"
+                            style={{ borderRadius: 6 }}
+                            transition={PILL_SPRING}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span className="segmented-label">
+                          <span>PAT</span>
+                        </span>
                       </button>
                     </div>
-                  </form>
+                  </div>
+                </div>
 
-                  <AnimatePresence initial={false}>
-                    {deviceSession && (
+                <div className="settings-block">
+                  <AnimatePresence mode="wait" initial={false}>
+                    {authTab === 'device' ? (
                       <motion.div
-                        key={deviceSession.deviceCode}
-                        className="device-code-card"
-                        role="region"
-                        aria-label="GitHub Device Flow code"
-                        initial={{ opacity: 0, y: 8, scale: 0.985, filter: 'blur(2px)' }}
-                        animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-                        exit={{ opacity: 0, y: -6, scale: 0.985, filter: 'blur(2px)' }}
-                        transition={{ duration: 0.22, ease: EASE_OUT }}
+                        key="auth-panel-device"
+                        className="auth-panel"
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
                       >
-                        <div style={{ fontSize: 13, color: '#f4f5f8', fontWeight: 600 }}>
-                          Enter this code on GitHub to authorize Calque:
-                        </div>
-
-                        <div className="device-code-row">
-                          <span className="device-code-value" data-testid="device-user-code">
-                            {deviceSession.userCode}
-                          </span>
-                          <div className="device-actions">
+                        <form onSubmit={(e) => void handleStartDeviceFlow(e)}>
+                          <label htmlFor="github-oauth-client-id" className="field-label">
+                            GitHub OAuth App Client ID
+                          </label>
+                          <div className="input-group">
+                            <div className="input-wrap">
+                              <input
+                                id="github-oauth-client-id"
+                                type="text"
+                                className="text-input mono"
+                                placeholder="Ov23li..."
+                                value={oauthClientIdInput}
+                                onChange={(e) => handleOAuthClientIdChange(e.target.value)}
+                                autoComplete="off"
+                              />
+                            </div>
                             <button
-                              type="button"
-                              className={`btn btn-secondary btn-sm btn-copy ${copiedCode ? 'copied' : ''}`}
-                              onClick={() => void handleCopyDeviceCode()}
+                              type="submit"
+                              className="btn btn-primary"
+                              disabled={
+                                startingDeviceFlow ||
+                                !oauthClientIdInput.trim() ||
+                                Boolean(deviceSession)
+                              }
                             >
-                              <AnimatePresence mode="popLayout" initial={false}>
-                                {copiedCode ? (
-                                  <motion.span
-                                    key="code-copied"
-                                    className="btn-morph-content"
-                                    style={{ minWidth: 78 }}
-                                    initial={{ opacity: 0, scale: 0.88 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.88 }}
-                                    transition={{ duration: 0.13, ease: EASE_OUT }}
-                                  >
-                                    <Check size={13} />
-                                    <span>Copied!</span>
-                                  </motion.span>
-                                ) : (
-                                  <motion.span
-                                    key="code-copy"
-                                    className="btn-morph-content"
-                                    style={{ minWidth: 78 }}
-                                    initial={{ opacity: 0, scale: 0.88 }}
-                                    animate={{ opacity: 1, scale: 1 }}
-                                    exit={{ opacity: 0, scale: 0.88 }}
-                                    transition={{ duration: 0.13, ease: EASE_OUT }}
-                                  >
-                                    <Copy size={13} />
-                                    <span>Copy</span>
-                                  </motion.span>
-                                )}
-                              </AnimatePresence>
+                              {startingDeviceFlow ? (
+                                <>
+                                  <RefreshCw size={13} className="spin" />
+                                  <span>Starting...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <LogIn size={13} />
+                                  <span>Sign in with GitHub</span>
+                                </>
+                              )}
                             </button>
+                          </div>
+                        </form>
+
+                        <AnimatePresence initial={false}>
+                          {deviceSession && (
+                            <motion.div
+                              key={deviceSession.deviceCode}
+                              className="device-code-card"
+                              role="region"
+                              aria-label="GitHub Device Flow code"
+                              initial={{ opacity: 0, y: 6 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              exit={{ opacity: 0, y: -4 }}
+                              transition={{ duration: 0.18, ease: EASE_OUT }}
+                            >
+                              <div className="device-code-heading">
+                                Enter this code on GitHub to authorize Calque:
+                              </div>
+
+                              <div className="device-code-row">
+                                <span className="device-code-value" data-testid="device-user-code">
+                                  {deviceSession.userCode}
+                                </span>
+                                <div className="device-actions">
+                                  <button
+                                    type="button"
+                                    className={`btn btn-secondary btn-sm btn-copy ${copiedCode ? 'copied' : ''}`}
+                                    onClick={() => void handleCopyDeviceCode()}
+                                  >
+                                    <AnimatePresence mode="popLayout" initial={false}>
+                                      {copiedCode ? (
+                                        <motion.span
+                                          key="code-copied"
+                                          className="btn-morph-content"
+                                          style={{ minWidth: 68 }}
+                                          initial={{ opacity: 0, scale: 0.9 }}
+                                          animate={{ opacity: 1, scale: 1 }}
+                                          exit={{ opacity: 0, scale: 0.9 }}
+                                          transition={{ duration: 0.12, ease: EASE_OUT }}
+                                        >
+                                          <Check size={13} />
+                                          <span>Copied</span>
+                                        </motion.span>
+                                      ) : (
+                                        <motion.span
+                                          key="code-copy"
+                                          className="btn-morph-content"
+                                          style={{ minWidth: 68 }}
+                                          initial={{ opacity: 0, scale: 0.9 }}
+                                          animate={{ opacity: 1, scale: 1 }}
+                                          exit={{ opacity: 0, scale: 0.9 }}
+                                          transition={{ duration: 0.12, ease: EASE_OUT }}
+                                        >
+                                          <Copy size={13} />
+                                          <span>Copy</span>
+                                        </motion.span>
+                                      )}
+                                    </AnimatePresence>
+                                  </button>
+                                  <a
+                                    href={deviceSession.verificationUri}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="btn btn-primary btn-sm"
+                                  >
+                                    <span>Open GitHub</span>
+                                    <ExternalLink size={12} />
+                                  </a>
+                                </div>
+                              </div>
+
+                              <div className="device-polling-status">
+                                <span className="device-polling-left">
+                                  <RefreshCw size={13} className="spin" />
+                                  <span>
+                                    Waiting for authorization at{' '}
+                                    <span className="inline-code">
+                                      {deviceSession.verificationUri}
+                                    </span>{' '}
+                                    (polling every {pollIntervalSec}s)
+                                  </span>
+                                </span>
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={handleCancelDeviceFlow}
+                                >
+                                  <X size={13} />
+                                  <span>Cancel</span>
+                                </button>
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+
+                        <details className="collapsible-note">
+                          <summary>
+                            <HelpCircle size={13} />
+                            <span>One-time setup (20s) — how to get a free Client ID</span>
+                          </summary>
+                          <p>
+                            Create a free GitHub OAuth App at{' '}
                             <a
-                              href={deviceSession.verificationUri}
+                              href="https://github.com/settings/developers"
                               target="_blank"
                               rel="noreferrer"
-                              className="btn btn-primary btn-sm"
-                              style={{ textDecoration: 'none' }}
                             >
-                              <span>Open GitHub</span>
-                              <ExternalLink size={13} />
+                              github.com/settings/developers
+                            </a>
+                            , check <strong>Enable Device Flow</strong>, and paste the Client ID
+                            here — no Client Secret needed. Designers on your team can all reuse the
+                            same Client ID.
+                          </p>
+                        </details>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        key="auth-panel-pat"
+                        className="auth-panel"
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <div className="helper-box">
+                          <div className="helper-title">
+                            <ShieldCheck size={14} style={{ color: 'var(--success-dot)' }} />
+                            <span>Minimal permission scope</span>
+                          </div>
+                          <p>
+                            Create a Fine-grained Personal Access Token granting only{' '}
+                            <span className="inline-code">Pull requests: Read and write</span> on
+                            the repositories you review. No admin access or code write permission
+                            required.
+                          </p>
+                          <div>
+                            <a
+                              href="https://github.com/settings/personal-access-tokens/new"
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              <span>Generate Fine-grained PAT on GitHub</span>
+                              <ExternalLink size={12} />
                             </a>
                           </div>
                         </div>
 
-                        <div className="device-polling-status">
-                          <span className="device-polling-left">
-                            <RefreshCw size={13} className="spin" color="#fa520f" />
-                            <span>
-                              Waiting for authorization at{' '}
-                              <span className="inline-code">{deviceSession.verificationUri}</span>{' '}
-                              (polling every {pollIntervalSec}s)
-                            </span>
-                          </span>
-                          <button
-                            type="button"
-                            className="btn btn-secondary btn-sm"
-                            onClick={handleCancelDeviceFlow}
-                          >
-                            <X size={13} />
-                            <span>Cancel</span>
-                          </button>
-                        </div>
+                        <form onSubmit={(e) => void handleVerifyAndSaveToken(e)}>
+                          <label htmlFor="github-pat-input" className="field-label">
+                            Fine-grained Personal Access Token
+                          </label>
+                          <div className="input-group">
+                            <div className="input-wrap">
+                              <input
+                                id="github-pat-input"
+                                type={showToken ? 'text' : 'password'}
+                                className="text-input mono with-icon-right"
+                                placeholder="github_pat_..."
+                                value={tokenInput}
+                                onChange={(e) => {
+                                  setTokenInput(e.target.value);
+                                  if (authError) setAuthError(null);
+                                }}
+                                autoComplete="off"
+                              />
+                              <button
+                                type="button"
+                                className="icon-toggle-btn"
+                                onClick={() => setShowToken((prev) => !prev)}
+                                aria-label={showToken ? 'Hide token' : 'Show token'}
+                                title={showToken ? 'Hide token' : 'Show token'}
+                              >
+                                {showToken ? <EyeOff size={14} /> : <Eye size={14} />}
+                              </button>
+                            </div>
+
+                            <button
+                              type="submit"
+                              className="btn btn-primary"
+                              disabled={verifying || !tokenInput.trim()}
+                            >
+                              {verifying ? (
+                                <>
+                                  <RefreshCw size={13} className="spin" />
+                                  <span>Verifying...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <CheckCircle2 size={13} />
+                                  <span>Verify &amp; Save</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </form>
                       </motion.div>
                     )}
                   </AnimatePresence>
 
-                  <details className="collapsible-note">
-                    <summary>
-                      <HelpCircle size={14} color="#fa520f" />
-                      <span>One-time setup (20s) — how to get a free Client ID</span>
-                    </summary>
-                    <p>
-                      One-time setup (20s): create a free GitHub OAuth App at{' '}
-                      <a
-                        href="https://github.com/settings/developers"
-                        target="_blank"
-                        rel="noreferrer"
+                  <AnimatePresence initial={false}>
+                    {authError && (
+                      <motion.div
+                        key="auth-error"
+                        className="alert alert-error"
+                        role="alert"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
                       >
-                        github.com/settings/developers
-                      </a>
-                      , check <strong>Enable Device Flow</strong>, and paste the Client ID here — no
-                      Client Secret needed. Designers on your team can all reuse the same Client ID.
-                    </p>
-                  </details>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="auth-panel-pat"
-                  className="auth-panel"
-                  initial={{ opacity: 0, y: 6, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.2, ease: EASE_OUT }}
-                >
-                  <div className="helper-box">
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        color: '#f4f5f8',
-                        fontWeight: 600,
-                      }}
-                    >
-                      <ShieldCheck size={15} color="#22c55e" />
-                      <span>Minimal permission scope</span>
+                        <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                        <span>{authError}</span>
+                      </motion.div>
+                    )}
+                    {authSuccess && (
+                      <motion.div
+                        key="auth-success"
+                        className="alert alert-success"
+                        role="status"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                        <span>{authSuccess}</span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </section>
+
+            {/* Section 2: Preview URLs */}
+            <section id="section-preview-urls" className="settings-section">
+              <div className="settings-section-head">
+                <div className="settings-section-heading">
+                  <h2 className="settings-section-title">Preview URLs</h2>
+                  <p className="settings-section-desc">
+                    Rules evaluate top-to-bottom. Capture PR numbers via{' '}
+                    <span className="inline-code">{'(?<pr>\\d+)'}</span> and optionally{' '}
+                    <span className="inline-code">{'(?<owner>[^/]+)'}</span> /{' '}
+                    <span className="inline-code">{'(?<repo>[^/]+)'}</span>.
+                  </p>
+                </div>
+                <div className="settings-section-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={handleResetDefaultRules}
+                  >
+                    <RotateCcw size={12} />
+                    <span>Reset defaults</span>
+                  </button>
+                  <button type="button" className="btn btn-primary btn-sm" onClick={handleAddRule}>
+                    <Plus size={13} />
+                    <span>Add rule</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="settings-group">
+                {/* Live URL Regex Tester */}
+                <div className="settings-block subtle">
+                  <div className="tester-header">
+                    <FlaskConical size={13} />
+                    <span>Live URL regex tester</span>
+                  </div>
+                  <input
+                    type="text"
+                    className="text-input mono"
+                    placeholder="Paste any preview deployment URL to test against your rules..."
+                    value={testUrl}
+                    onChange={(e) => setTestUrl(e.target.value)}
+                    aria-label="Test preview URL"
+                  />
+                  {liveMatch && (
+                    <>
+                      {liveMatch.overall.pr ? (
+                        <div className="tester-result match">
+                          <span>
+                            Matched rule:{' '}
+                            <strong>
+                              {liveMatch.matchedRule?.name ?? liveMatch.overall.matchedRuleId}
+                            </strong>
+                          </span>
+                          <span className="pr-chip">
+                            {liveMatch.overall.pr.owner}/{liveMatch.overall.pr.repo}#
+                            {liveMatch.overall.pr.prNumber}
+                          </span>
+                        </div>
+                      ) : liveMatch.missingOwnerRepoHit ? (
+                        <div className="alert alert-warning">
+                          <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                          <span>
+                            Rule <strong>{liveMatch.missingOwnerRepoHit.rule.name}</strong> captured
+                            a PR number, but needs a <strong>Default Owner</strong> and{' '}
+                            <strong>Default Repo</strong> below.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="tester-result nomatch">
+                          <span>No enabled rule matched this URL.</span>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Editable Rules List */}
+                <div className="rules-list">
+                  {settings.urlRules.length === 0 ? (
+                    <div className="rules-empty">
+                      No preview URL rules configured. Click &ldquo;Add rule&rdquo; to create one.
                     </div>
-                    <p>
-                      Create a Fine-grained Personal Access Token granting only{' '}
-                      <span className="inline-code">Pull requests: Read and write</span> on the
-                      repositories you review. No admin access, no repository code write permission
-                      required.
-                    </p>
-                    <div>
-                      <a
-                        href="https://github.com/settings/personal-access-tokens/new"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        <span>Generate Fine-grained PAT on GitHub</span>
-                        <ExternalLink size={13} />
-                      </a>
+                  ) : (
+                    <AnimatePresence mode="popLayout" initial={false}>
+                      {settings.urlRules.map((rule) => {
+                        const validation = testUrlRule(rule, testUrl || 'https://example.com');
+                        const isMatched = liveMatch?.overall.matchedRuleId === rule.id;
+
+                        return (
+                          <motion.div
+                            key={rule.id}
+                            layout
+                            initial={{ opacity: 0, y: 6 }}
+                            animate={{ opacity: rule.enabled ? 1 : 0.6, y: 0 }}
+                            exit={{ opacity: 0, y: -6 }}
+                            transition={{
+                              layout: RULE_LAYOUT_SPRING,
+                              duration: 0.18,
+                              ease: EASE_OUT,
+                            }}
+                            className={`rule-row ${isMatched ? 'matched' : ''}`}
+                          >
+                            <div className="rule-top">
+                              <div className="rule-top-left">
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  className="switch"
+                                  aria-checked={rule.enabled}
+                                  aria-label={`Toggle rule ${rule.name}`}
+                                  onClick={() => updateRule(rule.id, { enabled: !rule.enabled })}
+                                />
+                                <input
+                                  type="text"
+                                  className="text-input"
+                                  value={rule.name}
+                                  onChange={(e) => updateRule(rule.id, { name: e.target.value })}
+                                  placeholder="Rule name"
+                                  aria-label="Rule name"
+                                />
+                                {isMatched && <span className="rule-matched-badge">Matched</span>}
+                              </div>
+                              <button
+                                type="button"
+                                className="btn btn-danger btn-icon"
+                                onClick={() => handleDeleteRule(rule.id)}
+                                aria-label={`Delete rule ${rule.name}`}
+                                title={`Delete rule ${rule.name}`}
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+
+                            <div className="rule-grid">
+                              <div>
+                                <label className="field-label">Regex Pattern</label>
+                                <input
+                                  type="text"
+                                  className="text-input mono"
+                                  value={rule.pattern}
+                                  onChange={(e) => updateRule(rule.id, { pattern: e.target.value })}
+                                  placeholder="https?://pr-(?<pr>\d+)\.preview\.example\.com"
+                                />
+                              </div>
+                              <div>
+                                <label className="field-label">Default Owner</label>
+                                <input
+                                  type="text"
+                                  className="text-input mono"
+                                  value={rule.defaultOwner}
+                                  onChange={(e) =>
+                                    updateRule(rule.id, { defaultOwner: e.target.value })
+                                  }
+                                  placeholder="e.g. acme"
+                                />
+                              </div>
+                              <div>
+                                <label className="field-label">Default Repo</label>
+                                <input
+                                  type="text"
+                                  className="text-input mono"
+                                  value={rule.defaultRepo}
+                                  onChange={(e) =>
+                                    updateRule(rule.id, { defaultRepo: e.target.value })
+                                  }
+                                  placeholder="e.g. web-app"
+                                />
+                              </div>
+                            </div>
+
+                            {!validation.valid && validation.error && (
+                              <div className="alert alert-error">
+                                <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                                <span>Invalid regex: {validation.error}</span>
+                              </div>
+                            )}
+                          </motion.div>
+                        );
+                      })}
+                    </AnimatePresence>
+                  )}
+                </div>
+              </div>
+            </section>
+
+            {/* Section 3: Linear Integration */}
+            <section id="section-linear" className="settings-section">
+              <div className="settings-section-head">
+                <div className="settings-section-heading">
+                  <h2 className="settings-section-title">Linear</h2>
+                  <p className="settings-section-desc">
+                    Turn any out-of-scope pin into a Linear issue — zero-config via pre-filled URL,
+                    or 1-click in the background with a Personal API key.
+                  </p>
+                </div>
+              </div>
+
+              <div className="settings-group">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <label htmlFor="linear-slug-input" className="settings-row-title">
+                      Workspace slug
+                    </label>
+                    <div className="settings-row-desc">
+                      Used for <span className="inline-code">linear.app/&lt;slug&gt;/new</span>{' '}
+                      pre-filled links when no API key is set.
                     </div>
                   </div>
+                  <div className="settings-row-control" style={{ width: 220 }}>
+                    <input
+                      id="linear-slug-input"
+                      type="text"
+                      className="text-input mono"
+                      placeholder="e.g. acme"
+                      value={linearSlugInput}
+                      onChange={(e) => handleLinearSlugChange(e.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                </div>
 
-                  <form onSubmit={(e) => void handleVerifyAndSaveToken(e)}>
-                    <label htmlFor="github-pat-input" className="field-label">
-                      Fine-grained Personal Access Token
+                <div className="settings-block">
+                  <form onSubmit={(e) => void handleLoadLinearTeams(e)}>
+                    <label htmlFor="linear-apikey-input" className="field-label">
+                      Personal API key (optional)
                     </label>
                     <div className="input-group">
                       <div className="input-wrap">
                         <input
-                          id="github-pat-input"
-                          type={showToken ? 'text' : 'password'}
+                          id="linear-apikey-input"
+                          type={showLinearKey ? 'text' : 'password'}
                           className="text-input mono with-icon-right"
-                          placeholder="github_pat_..."
-                          value={tokenInput}
-                          onChange={(e) => {
-                            setTokenInput(e.target.value);
-                            if (authError) setAuthError(null);
-                          }}
+                          placeholder="lin_api_..."
+                          value={linearApiKeyInput}
+                          onChange={(e) => handleLinearApiKeyChange(e.target.value)}
                           autoComplete="off"
                         />
                         <button
                           type="button"
                           className="icon-toggle-btn"
-                          onClick={() => setShowToken((prev) => !prev)}
-                          aria-label={showToken ? 'Hide token' : 'Show token'}
-                          title={showToken ? 'Hide token' : 'Show token'}
+                          onClick={() => setShowLinearKey((prev) => !prev)}
+                          aria-label={showLinearKey ? 'Hide Linear API key' : 'Show Linear API key'}
+                          title={showLinearKey ? 'Hide Linear API key' : 'Show Linear API key'}
                         >
-                          {showToken ? <EyeOff size={15} /> : <Eye size={15} />}
+                          {showLinearKey ? <EyeOff size={14} /> : <Eye size={14} />}
                         </button>
                       </div>
 
                       <button
                         type="submit"
-                        className="btn btn-primary"
-                        disabled={verifying || !tokenInput.trim()}
+                        className="btn btn-secondary"
+                        disabled={loadingLinearTeams || !linearApiKeyInput.trim()}
                       >
-                        {verifying ? (
-                          <>
-                            <RefreshCw size={14} className="spin" />
-                            <span>Verifying...</span>
-                          </>
-                        ) : (
-                          <>
-                            <CheckCircle2 size={14} />
-                            <span>Verify &amp; Save</span>
-                          </>
-                        )}
+                        <RefreshCw size={13} className={loadingLinearTeams ? 'spin' : undefined} />
+                        <span>{loadingLinearTeams ? 'Loading...' : 'Load Teams'}</span>
                       </button>
                     </div>
+                    <div className="field-hint">
+                      Stored locally only. Enables 1-click issue creation and automatic pin backlinks.
+                    </div>
                   </form>
-                </motion.div>
-              )}
-            </AnimatePresence>
 
-            <AnimatePresence initial={false}>
-              {authError && (
-                <motion.div
-                  key="auth-error"
-                  className="alert alert-error"
-                  role="alert"
-                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
-                >
-                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                  <span>{authError}</span>
-                </motion.div>
-              )}
-              {authSuccess && (
-                <motion.div
-                  key="auth-success"
-                  className="alert alert-success"
-                  role="status"
-                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
-                >
-                  <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
-                  <span>{authSuccess}</span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </section>
+                  <AnimatePresence initial={false}>
+                    {linearError && (
+                      <motion.div
+                        key="linear-error"
+                        className="alert alert-error"
+                        role="alert"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                        <span>{linearError}</span>
+                      </motion.div>
+                    )}
+                    {linearSuccess && (
+                      <motion.div
+                        key="linear-success"
+                        className="alert alert-success"
+                        role="status"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                        <span>{linearSuccess}</span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
 
-        {/* Section 2: Linear Integration */}
-        <section className="section-card">
-          <div className="section-header">
-            <div>
-              <h2 className="section-title-row">
-                <span className="section-icon">
-                  <Layers size={17} />
-                </span>
-                <span>Linear Integration</span>
-              </h2>
-              <p className="section-desc">
-                Turn any out-of-scope pin into a Linear issue — zero-config via pre-filled URL, or
-                1-click in the background with a Personal API key.
-              </p>
-            </div>
-          </div>
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <label htmlFor="linear-team-select" className="settings-row-title">
+                      Default team
+                    </label>
+                    <div className="settings-row-desc">
+                      Receives 1-click issues and links them back to the pin automatically.
+                    </div>
+                  </div>
+                  <div className="settings-row-control" style={{ width: 220 }}>
+                    <select
+                      id="linear-team-select"
+                      className="select-input"
+                      value={settings.linearTeamId}
+                      disabled={linearTeamOptions.length === 0}
+                      onChange={(e) =>
+                        void persistPartial({ linearTeamId: e.target.value }, 'Linear team saved')
+                      }
+                      aria-label="Default Linear team"
+                    >
+                      {linearTeamOptions.length === 0 ? (
+                        <option value="">Load teams above...</option>
+                      ) : (
+                        linearTeamOptions.map((team) => (
+                          <option key={team.id} value={team.id}>
+                            {team.key} — {team.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </section>
 
-          <div className="section-body">
-            <div className="field-grid-2">
-              <div>
-                <label htmlFor="linear-slug-input" className="field-label">
-                  Linear Workspace Slug (optional)
-                </label>
-                <input
-                  id="linear-slug-input"
-                  type="text"
-                  className="text-input mono"
-                  placeholder="e.g. mistral-ai"
-                  value={linearSlugInput}
-                  onChange={(e) => handleLinearSlugChange(e.target.value)}
-                  autoComplete="off"
-                />
-                <div className="field-hint">
-                  Used for zero-config <span className="inline-code">linear.app/&lt;slug&gt;/new</span>{' '}
-                  pre-filled issue links when no API key is set.
+            {/* Section 4: Behavior */}
+            <section id="section-behavior" className="settings-section">
+              <div className="settings-section-head">
+                <div className="settings-section-heading">
+                  <h2 className="settings-section-title">Behavior</h2>
+                  <p className="settings-section-desc">
+                    ETag-cached GitHub polling, IDE deep links, sound notifications, and Demo mode
+                    defaults.
+                  </p>
                 </div>
               </div>
 
-              <div>
-                <label htmlFor="linear-team-select" className="field-label">
-                  Default Linear Team (1-click creation)
-                </label>
-                <select
-                  id="linear-team-select"
-                  className="select-input"
-                  value={settings.linearTeamId}
-                  disabled={linearTeamOptions.length === 0}
-                  onChange={(e) =>
-                    void persistPartial({ linearTeamId: e.target.value }, 'Linear team saved')
-                  }
-                  aria-label="Default Linear team"
-                >
-                  {linearTeamOptions.length === 0 ? (
-                    <option value="">Load teams with API key below...</option>
-                  ) : (
-                    linearTeamOptions.map((team) => (
-                      <option key={team.id} value={team.id}>
-                        {team.key} — {team.name}
-                      </option>
-                    ))
-                  )}
-                </select>
-                <div className="field-hint">
-                  Selected team receives 1-click issues and links them back to the pin
-                  automatically.
-                </div>
-              </div>
-            </div>
-
-            <form onSubmit={(e) => void handleLoadLinearTeams(e)}>
-              <label htmlFor="linear-apikey-input" className="field-label">
-                Linear Personal API Key (optional)
-              </label>
-              <div className="input-group">
-                <div className="input-wrap">
-                  <input
-                    id="linear-apikey-input"
-                    type={showLinearKey ? 'text' : 'password'}
-                    className="text-input mono with-icon-right"
-                    placeholder="lin_api_..."
-                    value={linearApiKeyInput}
-                    onChange={(e) => handleLinearApiKeyChange(e.target.value)}
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    className="icon-toggle-btn"
-                    onClick={() => setShowLinearKey((prev) => !prev)}
-                    aria-label={showLinearKey ? 'Hide Linear API key' : 'Show Linear API key'}
-                    title={showLinearKey ? 'Hide Linear API key' : 'Show Linear API key'}
-                  >
-                    {showLinearKey ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn btn-secondary"
-                  disabled={loadingLinearTeams || !linearApiKeyInput.trim()}
-                >
-                  {loadingLinearTeams ? (
-                    <>
-                      <RefreshCw size={14} className="spin" />
-                      <span>Loading...</span>
-                    </>
-                  ) : (
-                    <>
-                      <RefreshCw size={14} />
-                      <span>Load Teams</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-
-            <AnimatePresence initial={false}>
-              {linearError && (
-                <motion.div
-                  key="linear-error"
-                  className="alert alert-error"
-                  role="alert"
-                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
-                >
-                  <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                  <span>{linearError}</span>
-                </motion.div>
-              )}
-              {linearSuccess && (
-                <motion.div
-                  key="linear-success"
-                  className="alert alert-success"
-                  role="status"
-                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
-                >
-                  <CheckCircle2 size={15} style={{ flexShrink: 0 }} />
-                  <span>{linearSuccess}</span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </section>
-
-        {/* Section 3: Preview URL -> PR Mapping Rules */}
-        <section className="section-card">
-          <div className="section-header">
-            <div>
-              <h2 className="section-title-row">
-                <span className="section-icon">
-                  <Link2 size={17} />
-                </span>
-                <span>Preview URL → PR Mapping Rules</span>
-              </h2>
-              <p className="section-desc">
-                Rules run top-to-bottom. Capture PR numbers via{' '}
-                <span className="inline-code">{'(?<pr>\\d+)'}</span> and optionally{' '}
-                <span className="inline-code">{'(?<owner>[^/]+)'}</span> /{' '}
-                <span className="inline-code">{'(?<repo>[^/]+)'}</span>.
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={handleResetDefaultRules}
-              >
-                <RotateCcw size={13} />
-                <span>Reset Defaults</span>
-              </button>
-              <button type="button" className="btn btn-primary btn-sm" onClick={handleAddRule}>
-                <Plus size={14} />
-                <span>Add Rule</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="section-body">
-            {/* Live URL Regex Tester */}
-            <div className="tester-box">
-              <div className="tester-title">
-                <FlaskConical size={15} color="#fa520f" />
-                <span>Live URL Regex Tester</span>
-              </div>
-              <input
-                type="text"
-                className="text-input mono"
-                placeholder="Paste any preview deployment URL to test against your rules..."
-                value={testUrl}
-                onChange={(e) => setTestUrl(e.target.value)}
-                aria-label="Test preview URL"
-              />
-              {liveMatch && (
-                <>
-                  {liveMatch.overall.pr ? (
-                    <div className="tester-result match">
-                      <div>
-                        <strong>Matched rule:</strong>{' '}
-                        {liveMatch.matchedRule?.name ?? liveMatch.overall.matchedRuleId}
-                      </div>
-                      <span className="pr-chip">
-                        {liveMatch.overall.pr.owner}/{liveMatch.overall.pr.repo}#
-                        {liveMatch.overall.pr.prNumber}
-                      </span>
+              <div className="settings-group">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Polling interval</div>
+                    <div className="settings-row-desc">
+                      Uses conditional <span className="inline-code">If-None-Match</span> ETag
+                      requests so unchanged polls cost 0 GitHub rate limit.
                     </div>
-                  ) : liveMatch.missingOwnerRepoHit ? (
-                    <div className="alert alert-warning">
-                      <AlertCircle size={15} style={{ flexShrink: 0 }} />
-                      <span>
-                        Rule <strong>{liveMatch.missingOwnerRepoHit.rule.name}</strong> captured a
-                        PR number, but needs a <strong>Default Owner</strong> and{' '}
-                        <strong>Default Repo</strong> below.
-                      </span>
-                    </div>
-                  ) : (
-                    <div className="tester-result nomatch">
-                      <span>No enabled rule matched this URL.</span>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            {/* Editable Rules List */}
-            <div className="rules-list">
-              <AnimatePresence mode="popLayout" initial={false}>
-                {settings.urlRules.map((rule) => {
-                  const validation = testUrlRule(rule, testUrl || 'https://example.com');
-                  const isMatched = liveMatch?.overall.matchedRuleId === rule.id;
-
-                  return (
-                    <motion.div
-                      key={rule.id}
-                      layout
-                      initial={{ opacity: 0, y: 8, scale: 0.99 }}
-                      animate={{ opacity: rule.enabled ? 1 : 0.62, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
-                      transition={{
-                        layout: RULE_LAYOUT_SPRING,
-                        duration: 0.2,
-                        ease: EASE_OUT,
+                  </div>
+                  <div className="settings-row-control" style={{ width: 190 }}>
+                    <select
+                      className="select-input"
+                      value={settings.pollIntervalMs}
+                      onChange={(e) => {
+                        const val = Number.parseInt(e.target.value, 10);
+                        if (!Number.isNaN(val)) {
+                          void persistPartial({ pollIntervalMs: val }, 'Sync interval updated');
+                        }
                       }}
-                      style={{ borderRadius: 10 }}
-                      className={`rule-card ${rule.enabled ? '' : 'disabled'} ${isMatched ? 'matched' : ''}`}
+                      aria-label="Polling interval"
                     >
-                      <div className="rule-top">
-                        <div className="rule-top-left">
+                      {POLL_INTERVAL_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Preferred IDE</div>
+                    <div className="settings-row-desc">
+                      URL scheme used when opening React{' '}
+                      <span className="inline-code">_debugSource</span>{' '}
+                      <span className="inline-code">file:line</span> links from pins and the
+                      inspector.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
+                    <div className="segmented" role="group" aria-label="Preferred IDE">
+                      {IDE_OPTIONS.map((opt) => {
+                        const isActive = settings.ideScheme === opt.value;
+                        return (
                           <button
+                            key={opt.value}
                             type="button"
-                            role="switch"
-                            className="switch"
-                            aria-checked={rule.enabled}
-                            aria-label={`Toggle rule ${rule.name}`}
-                            onClick={() => updateRule(rule.id, { enabled: !rule.enabled })}
-                          />
-                          <input
-                            type="text"
-                            className="text-input"
-                            value={rule.name}
-                            onChange={(e) => updateRule(rule.id, { name: e.target.value })}
-                            placeholder="Rule name"
-                            aria-label="Rule name"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-danger btn-sm"
-                          onClick={() => handleDeleteRule(rule.id)}
-                          aria-label={`Delete rule ${rule.name}`}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-
-                      <div className="rule-grid">
-                        <div>
-                          <label className="field-label">Regex Pattern</label>
-                          <input
-                            type="text"
-                            className="text-input mono"
-                            value={rule.pattern}
-                            onChange={(e) => updateRule(rule.id, { pattern: e.target.value })}
-                            placeholder="https?://pr-(?<pr>\d+)\.preview\.example\.com"
-                          />
-                        </div>
-                        <div>
-                          <label className="field-label">Default Owner</label>
-                          <input
-                            type="text"
-                            className="text-input mono"
-                            value={rule.defaultOwner}
-                            onChange={(e) => updateRule(rule.id, { defaultOwner: e.target.value })}
-                            placeholder="e.g. acme"
-                          />
-                        </div>
-                        <div>
-                          <label className="field-label">Default Repo</label>
-                          <input
-                            type="text"
-                            className="text-input mono"
-                            value={rule.defaultRepo}
-                            onChange={(e) => updateRule(rule.id, { defaultRepo: e.target.value })}
-                            placeholder="e.g. web-app"
-                          />
-                        </div>
-                      </div>
-
-                      {!validation.valid && validation.error && (
-                        <div className="alert alert-error">
-                          <AlertCircle size={14} style={{ flexShrink: 0 }} />
-                          <span>Invalid regex: {validation.error}</span>
-                        </div>
-                      )}
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 4: Sync & Behavior */}
-        <section className="section-card">
-          <div className="section-header">
-            <div>
-              <h2 className="section-title-row">
-                <span className="section-icon">
-                  <Sliders size={17} />
-                </span>
-                <span>Sync &amp; Behavior</span>
-              </h2>
-              <p className="section-desc">
-                Configure ETag-cached GitHub polling, IDE deep links, sound notifications, and Demo
-                mode defaults.
-              </p>
-            </div>
-          </div>
-
-          <div className="section-body">
-            <div className="setting-row">
-              <div>
-                <div className="setting-title">Polling Interval</div>
-                <div className="setting-desc">
-                  Uses conditional <span className="inline-code">If-None-Match</span> ETag requests
-                  so unchanged polls cost 0 GitHub rate limit.
+                            className={isActive ? 'active' : ''}
+                            aria-pressed={isActive}
+                            onClick={() =>
+                              void persistPartial(
+                                { ideScheme: opt.value },
+                                `IDE set to ${opt.label}`
+                              )
+                            }
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="options-ide-pill"
+                                className="segmented-pill"
+                                style={{ borderRadius: 6 }}
+                                transition={PILL_SPRING}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="segmented-label">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div style={{ width: 200 }}>
-                <select
-                  className="select-input"
-                  value={settings.pollIntervalMs}
-                  onChange={(e) => {
-                    const val = Number.parseInt(e.target.value, 10);
-                    if (!Number.isNaN(val)) {
-                      void persistPartial({ pollIntervalMs: val }, 'Sync interval updated');
-                    }
-                  }}
-                  aria-label="Polling interval"
-                >
-                  {POLL_INTERVAL_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
 
-            <div className="setting-row">
-              <div>
-                <div className="setting-title">Preferred IDE</div>
-                <div className="setting-desc">
-                  URL scheme used when clicking React{' '}
-                  <span className="inline-code">_debugSource</span>{' '}
-                  <span className="inline-code">file:line</span> links in pins and the inspector.
-                </div>
-              </div>
-              <div className="segmented" role="group" aria-label="Preferred IDE">
-                {IDE_OPTIONS.map((opt) => {
-                  const isActive = settings.ideScheme === opt.value;
-                  return (
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Sound notifications</div>
+                    <div className="settings-row-desc">
+                      Play a subtle chime when incoming collaborator pins or replies sync to this
+                      tab.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
                     <button
-                      key={opt.value}
                       type="button"
-                      className={isActive ? 'active' : ''}
-                      aria-pressed={isActive}
+                      role="switch"
+                      className="switch"
+                      aria-checked={settings.soundNotifications}
+                      aria-label="Toggle sound notifications"
                       onClick={() =>
-                        void persistPartial({ ideScheme: opt.value }, `IDE set to ${opt.label}`)
+                        void persistPartial(
+                          { soundNotifications: !settings.soundNotifications },
+                          settings.soundNotifications ? 'Sound muted' : 'Sound enabled'
+                        )
                       }
-                    >
-                      {isActive && (
-                        <motion.span
-                          layoutId="options-ide-pill"
-                          className="segmented-pill"
-                          style={{ borderRadius: 6 }}
-                          transition={PILL_SPRING}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="segmented-label">{opt.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                    />
+                  </div>
+                </div>
 
-            <div className="setting-row">
-              <div>
-                <div
-                  className="setting-title"
-                  style={{ display: 'flex', alignItems: 'center', gap: 6 }}
-                >
-                  <Volume2 size={14} color="#fa520f" />
-                  <span>Sound Notifications</span>
-                </div>
-                <div className="setting-desc">
-                  Play a subtle chime when incoming collaborator pins or replies sync to this tab.
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                className="switch"
-                aria-checked={settings.soundNotifications}
-                aria-label="Toggle sound notifications"
-                onClick={() =>
-                  void persistPartial(
-                    { soundNotifications: !settings.soundNotifications },
-                    settings.soundNotifications ? 'Sound muted' : 'Sound enabled'
-                  )
-                }
-              />
-            </div>
-
-            <div className="setting-row">
-              <div>
-                <div className="setting-title">Auto-activate Overlay</div>
-                <div className="setting-desc">
-                  Automatically mount the floating Calque toolbar whenever a page URL matches a PR
-                  rule.
-                </div>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                className="switch"
-                aria-checked={settings.autoActivate}
-                aria-label="Toggle auto-activate overlay"
-                onClick={() =>
-                  void persistPartial({ autoActivate: !settings.autoActivate }, 'Preference saved')
-                }
-              />
-            </div>
-
-            <div className="setting-row">
-              <div>
-                <div className="setting-title">Demo Mode Default Persona</div>
-                <div className="setting-desc">
-                  Identity used when posting annotations or replies in local Demo Sandbox mode.
-                </div>
-              </div>
-              <div className="segmented" role="group" aria-label="Demo mode default persona">
-                {PERSONAS.map((persona) => {
-                  const isActive = settings.demoPersona === persona;
-                  return (
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Auto-activate overlay</div>
+                    <div className="settings-row-desc">
+                      Automatically mount the floating Calque toolbar whenever a page URL matches a
+                      PR rule.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
                     <button
-                      key={persona}
                       type="button"
-                      className={isActive ? 'active' : ''}
-                      aria-pressed={isActive}
+                      role="switch"
+                      className="switch"
+                      aria-checked={settings.autoActivate}
+                      aria-label="Toggle auto-activate overlay"
                       onClick={() =>
-                        void persistPartial({ demoPersona: persona }, 'Persona saved')
+                        void persistPartial(
+                          { autoActivate: !settings.autoActivate },
+                          'Preference saved'
+                        )
                       }
-                    >
-                      {isActive && (
-                        <motion.span
-                          layoutId="options-persona-pill"
-                          className="segmented-pill"
-                          style={{ borderRadius: 6 }}
-                          transition={PILL_SPRING}
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="segmented-label">{persona}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Section 5: Keyboard Shortcuts Reference */}
-        <section className="section-card">
-          <div className="section-header">
-            <div>
-              <h2 className="section-title-row">
-                <span className="section-icon">
-                  <Keyboard size={17} />
-                </span>
-                <span>Keyboard Shortcuts</span>
-              </h2>
-              <p className="section-desc">
-                Available whenever the Calque overlay is active (ignored while typing inside form
-                inputs).
-              </p>
-            </div>
-          </div>
-
-          <div className="section-body">
-            <div className="shortcuts-grid">
-              {KEYBOARD_SHORTCUTS.map((item) => (
-                <div key={item.key} className="shortcut-item">
-                  <span className="shortcut-label">{item.label}</span>
-                  <kbd className="kbd">{item.key}</kbd>
+                    />
+                  </div>
                 </div>
-              ))}
-            </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Demo mode default persona</div>
+                    <div className="settings-row-desc">
+                      Identity used when posting annotations or replies in local Demo Sandbox mode.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
+                    <div
+                      className="segmented"
+                      role="group"
+                      aria-label="Demo mode default persona"
+                    >
+                      {PERSONAS.map((persona) => {
+                        const isActive = settings.demoPersona === persona;
+                        return (
+                          <button
+                            key={persona}
+                            type="button"
+                            className={isActive ? 'active' : ''}
+                            aria-pressed={isActive}
+                            onClick={() =>
+                              void persistPartial({ demoPersona: persona }, 'Persona saved')
+                            }
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="options-persona-pill"
+                                className="segmented-pill"
+                                style={{ borderRadius: 6 }}
+                                transition={PILL_SPRING}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="segmented-label">{persona}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Section 5: Keyboard Shortcuts */}
+            <section id="section-shortcuts" className="settings-section">
+              <div className="settings-section-head">
+                <div className="settings-section-heading">
+                  <h2 className="settings-section-title">Shortcuts</h2>
+                  <p className="settings-section-desc">
+                    Available whenever the Calque overlay is active (ignored while typing inside
+                    form inputs).
+                  </p>
+                </div>
+              </div>
+
+              <div className="settings-group">
+                {KEYBOARD_SHORTCUTS.map((item) => (
+                  <div key={item.key} className="shortcut-row">
+                    <span className="shortcut-label">{item.label}</span>
+                    <kbd className="kbd">{item.key}</kbd>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
-        </section>
+        </main>
       </div>
     </MotionConfig>
   );

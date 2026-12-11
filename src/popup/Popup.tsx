@@ -8,7 +8,6 @@ import {
   Layers,
   Link2,
   LogIn,
-  MapPin,
   Settings,
   Unlink,
   Volume2,
@@ -20,8 +19,9 @@ import { DEFAULT_SETTINGS } from '../shared/types';
 import { parsePrInput } from '../shared/url-matcher';
 
 const EASE_OUT = [0.23, 1, 0.32, 1] as const;
-const PILL_SPRING = { type: 'spring', duration: 0.28, bounce: 0.1 } as const;
+const PILL_SPRING = { type: 'spring', duration: 0.26, bounce: 0.08 } as const;
 const PERSONAS = ['Designer', 'Developer'] as const;
+const APP_VERSION = typeof __PINPR_VERSION__ !== 'undefined' ? __PINPR_VERSION__ : '0.2.0';
 
 interface RuntimeOkResponse {
   ok: true;
@@ -270,13 +270,14 @@ export function Popup(): React.ReactElement {
         className="popup-shell"
         initial={{ opacity: 0, y: 4 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.18, ease: EASE_OUT }}
+        transition={{ duration: 0.16, ease: EASE_OUT }}
       >
         {/* Header */}
         <header className="header">
           <div className="brand">
             <div className="brand-mark" aria-hidden="true">
-              <MapPin size={16} color="#ffffff" strokeWidth={2.5} />
+              <Layers size={13} strokeWidth={2.2} />
+              <span className="brand-dot" />
             </div>
             <div>
               <span className="brand-name">Calque</span>
@@ -347,8 +348,9 @@ export function Popup(): React.ReactElement {
                 type="button"
                 className="auth-chip disconnected"
                 onClick={openOptions}
-                title="Sign in with GitHub Device Flow or PAT in Options"
+                title="Sign in with GitHub Device Flow or PAT in Settings"
               >
+                <span className="status-dot" aria-hidden="true" />
                 <span>Not connected</span>
               </button>
             )}
@@ -358,17 +360,19 @@ export function Popup(): React.ReactElement {
         {!settings.githubUser && (
           <button type="button" className="connect-cta" onClick={openOptions}>
             <span className="connect-cta-left">
-              <LogIn size={14} />
+              <LogIn size={13} />
               <span>Connect with GitHub</span>
             </span>
-            <ArrowRight size={14} aria-hidden="true" />
+            <span className="connect-cta-arrow" aria-hidden="true">
+              <ArrowRight size={13} />
+            </span>
           </button>
         )}
 
         {/* Active Tab & Matched PR */}
         <section className="card">
           <div className="card-label">
-            <span>Active Tab</span>
+            <span>Active tab</span>
             {matchSource !== 'none' && <span className="source-tag">{matchSource}</span>}
           </div>
 
@@ -382,7 +386,7 @@ export function Popup(): React.ReactElement {
                 className={`pr-badge ${matchedPr.isDemo ? 'demo' : ''}`}
                 title={formatPrRef(matchedPr)}
               >
-                <GitPullRequest size={13} />
+                <GitPullRequest size={12} />
                 <span>{formatPrRef(matchedPr)}</span>
               </span>
             ) : (
@@ -397,7 +401,7 @@ export function Popup(): React.ReactElement {
                 disabled={busy}
                 title="Unlink manual PR override for this origin"
               >
-                <Unlink size={13} />
+                <Unlink size={12} />
                 <span>Unlink</span>
               </button>
             )}
@@ -407,7 +411,7 @@ export function Popup(): React.ReactElement {
         {/* Quick Manual PR Linker */}
         <section className="card">
           <div className="card-label">
-            <span>Quick Manual PR Linker</span>
+            <span>Manual PR link</span>
           </div>
           <form onSubmit={(e) => void handleLinkPr(e)} className="form-stack">
             <div className="input-row">
@@ -437,10 +441,10 @@ export function Popup(): React.ReactElement {
                   key="error-banner"
                   className="error-text"
                   role="alert"
-                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: EASE_OUT }}
                 >
                   <AlertCircle size={13} style={{ flexShrink: 0 }} />
                   <span>{errorMsg}</span>
@@ -451,10 +455,10 @@ export function Popup(): React.ReactElement {
                   key="info-banner"
                   className="info-text"
                   role="status"
-                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
-                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                  initial={{ opacity: 0, y: -4 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: EASE_OUT }}
                 >
                   <CheckCircle2 size={13} style={{ flexShrink: 0 }} />
                   <span>{infoMsg}</span>
@@ -467,10 +471,8 @@ export function Popup(): React.ReactElement {
         {/* Demo Sandbox Mode */}
         <section className="card">
           <div className="card-label">
-            <span>Demo Sandbox Mode</span>
-            <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>
-              No token needed
-            </span>
+            <span>Demo sandbox</span>
+            <span className="card-sublabel">No token needed</span>
           </div>
 
           <div className="demo-row">
@@ -480,8 +482,8 @@ export function Popup(): React.ReactElement {
               onClick={() => void handleDemoSandbox()}
               disabled={busy}
             >
-              <FlaskConical size={13} />
-              <span>Launch Demo #42</span>
+              <FlaskConical size={12} />
+              <span>Try Demo #42</span>
             </button>
 
             <div className="segmented" role="group" aria-label="Demo persona">
@@ -499,7 +501,7 @@ export function Popup(): React.ReactElement {
                       <motion.span
                         layoutId="popup-persona-pill"
                         className="segmented-pill"
-                        style={{ borderRadius: 6 }}
+                        style={{ borderRadius: 5 }}
                         transition={PILL_SPRING}
                         aria-hidden="true"
                       />
@@ -520,8 +522,8 @@ export function Popup(): React.ReactElement {
             onClick={() => void handleToggleOverlay()}
             disabled={busy || !tabOrigin}
           >
-            <Layers size={15} />
-            <span>Toggle Overlay on This Tab</span>
+            <Layers size={14} />
+            <span>Open Overlay</span>
           </button>
 
           <button type="button" className="btn btn-secondary btn-full" onClick={openOptions}>
@@ -532,10 +534,10 @@ export function Popup(): React.ReactElement {
 
         <div className="footer-hint">
           <span>
-            <span className="kbd">C</span> Pin · <span className="kbd">D</span> Impact ·{' '}
-            <span className="kbd">S</span> Slow-Mo · <span className="kbd">R</span> Motion
+            <span className="kbd">C</span> Pin · <span className="kbd">A</span> Draw ·{' '}
+            <span className="kbd">D</span> Impact · <span className="kbd">I</span> Inspect
           </span>
-          <span className="version-num">v{__PINPR_VERSION__}</span>
+          <span className="version-num">v{APP_VERSION}</span>
         </div>
       </motion.div>
     </MotionConfig>
