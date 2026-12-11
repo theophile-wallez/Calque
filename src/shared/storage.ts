@@ -144,6 +144,10 @@ export async function getSettings(): Promise<ExtensionSettings> {
       typeof stored.githubOAuthClientId === 'string' && stored.githubOAuthClientId.trim().length > 0
         ? stored.githubOAuthClientId.trim()
         : DEFAULT_SETTINGS.githubOAuthClientId,
+    githubOAuthExchangeUrl:
+      typeof stored.githubOAuthExchangeUrl === 'string'
+        ? stored.githubOAuthExchangeUrl.trim()
+        : DEFAULT_SETTINGS.githubOAuthExchangeUrl,
     ideScheme:
       stored.ideScheme === 'cursor' || stored.ideScheme === 'vscode' || stored.ideScheme === 'zed'
         ? stored.ideScheme
@@ -203,6 +207,10 @@ export function saveSettings(
     const next: ExtensionSettings = {
       ...current,
       ...partial,
+      githubOAuthExchangeUrl:
+        typeof partial.githubOAuthExchangeUrl === 'string'
+          ? partial.githubOAuthExchangeUrl.trim()
+          : current.githubOAuthExchangeUrl,
       learnedRepoMap:
         partial.learnedRepoMap !== undefined
           ? sanitizeLearnedRepoMap(partial.learnedRepoMap)

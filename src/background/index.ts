@@ -10,7 +10,13 @@ import {
   saveSettings,
   upsertPendingPin,
 } from '../shared/storage';
-import type { ExtensionSettings, PinThread, PrRef, RuntimeMessage } from '../shared/types';
+import {
+  DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+  type ExtensionSettings,
+  type PinThread,
+  type PrRef,
+  type RuntimeMessage,
+} from '../shared/types';
 import {
   extractPreviewHostTemplate,
   isValidRepoSegment,
@@ -22,6 +28,7 @@ import { pollGithubDeviceFlow, startGithubDeviceFlow } from './device-flow';
 import { GithubApiError, GithubClient } from './github-client';
 import { createLinearIssueFromPin, listLinearTeams } from './linear-client';
 import { SyncEngine } from './sync-engine';
+import { runChromeWebOAuthFlow } from './web-oauth';
 
 if (__PINPR_DEV__) startDevReload();
 
@@ -220,6 +227,40 @@ export async function handleRuntimeMessage(
         return { ok: true, status: 'authorized', user, settings };
       }
       return { ok: true, ...result };
+    }
+
+    case 'START_WEB_OAUTH_FLOW': {
+      if (!isExtensionPage) {
+        return {
+          ok: false,
+          error: 'START_WEB_OAUTH_FLOW is only allowed from Calque extension pages.',
+        };
+      }
+      const settings = await getSettings();
+      const clientId = (
+        message.clientId?.trim() ||
+        settings.githubOAuthClientId.trim() ||
+        DEFAULT_GITHUB_OAUTH_CLIENT_ID
+      ).trim();
+      const exchangeUrl = (message.exchangeUrl ?? settings.githubOAuthExchangeUrl).trim();
+      if (!exchangeUrl) {
+        return {
+          ok: false,
+          error: 'OAuth exchange worker URL is not configured yet.',
+        };
+      }
+      const { accessToken } = await runChromeWebOAuthFlow({ clientId, exchangeUrl });
+      const client = new GithubClient(accessToken);
+      const user = await client.verifyToken();
+      const updated = await saveSettings({
+        githubToken: accessToken,
+        githubUser: user,
+        githubOAuthClientId: clientId,
+        githubOAuthExchangeUrl: exchangeUrl,
+      });
+      syncEngine.clearCache();
+      discoveryMissCache.clear();
+      return { ok: true, user, settings: updated };
     }
 
     case 'LIST_LINEAR_TEAMS': {

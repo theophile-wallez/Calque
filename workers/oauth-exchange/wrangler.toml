@@ -1,0 +1,8 @@
+name = "calque-oauth-exchange"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[vars]
+GITHUB_CLIENT_ID = "Ov23lircxfpP3gvVGHwq"
+ALLOWED_EXTENSION_ID = "gnpmmikjnlkkolmaoanmdalcdciijpjn"
+ALLOWED_REDIRECT_URI = "https://gnpmmikjnlkkolmaoanmdalcdciijpjn.chromiumapp.org/github"

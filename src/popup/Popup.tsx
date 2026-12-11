@@ -8,6 +8,7 @@ import {
   Layers,
   Link2,
   LogIn,
+  RefreshCw,
   Settings,
   Unlink,
   Volume2,
@@ -17,6 +18,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type {
   DiscoveredPrCandidate,
   ExtensionSettings,
+  GithubUser,
   PrRef,
   RuntimeMessage,
 } from '../shared/types';
@@ -55,6 +57,7 @@ interface AmbiguousMatchState {
 interface RuntimeOkResponse {
   ok: true;
   settings?: ExtensionSettings;
+  user?: GithubUser;
   pr?: PrRef | null;
   source?: 'rule' | 'learned' | 'discovered' | 'manual' | 'ambiguous' | 'none';
   matchedRuleId?: string;
@@ -115,6 +118,7 @@ export function Popup(): React.ReactElement {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
+  const [signingIn, setSigningIn] = useState<boolean>(false);
 
   const loadState = useCallback(async () => {
     const [settingsRes, activeTabs] = await Promise.all([
@@ -171,6 +175,38 @@ export function Popup(): React.ReactElement {
   const openOptions = () => {
     if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
       void chrome.runtime.openOptionsPage();
+    }
+  };
+
+  const handleConnectGithub = async () => {
+    const exchangeUrl = settings.githubOAuthExchangeUrl?.trim() ?? '';
+    if (!exchangeUrl) {
+      openOptions();
+      return;
+    }
+
+    setErrorMsg(null);
+    setInfoMsg(null);
+    setSigningIn(true);
+    try {
+      const clientId = settings.githubOAuthClientId?.trim() || undefined;
+      const res = await sendRuntimeMessage({
+        type: 'START_WEB_OAUTH_FLOW',
+        ...(clientId ? { clientId } : {}),
+        exchangeUrl,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      if (res.settings) {
+        setSettings(res.settings);
+      }
+      const login = res.user?.login ?? res.settings?.githubUser?.login;
+      setInfoMsg(login ? `Connected as @${login}` : 'Connected to GitHub');
+      await loadState();
+    } finally {
+      setSigningIn(false);
     }
   };
 
@@ -433,7 +469,7 @@ export function Popup(): React.ReactElement {
                 type="button"
                 className="auth-chip disconnected"
                 onClick={openOptions}
-                title="Sign in with GitHub Device Flow or PAT in Settings"
+                title="Sign in with GitHub OAuth or PAT in Settings"
               >
                 <span className="status-dot" aria-hidden="true" />
                 <span>Not connected</span>
@@ -443,10 +479,27 @@ export function Popup(): React.ReactElement {
         </header>
 
         {!settings.githubUser && (
-          <button type="button" className="connect-cta" onClick={openOptions}>
+          <button
+            type="button"
+            className="connect-cta"
+            disabled={signingIn || busy}
+            onClick={() => void handleConnectGithub()}
+            style={signingIn ? { opacity: 0.7, cursor: 'wait' } : undefined}
+          >
             <span className="connect-cta-left">
-              <LogIn size={13} />
-              <span>Connect with GitHub</span>
+              {signingIn ? (
+                <motion.span
+                  style={{ display: 'inline-flex', alignItems: 'center' }}
+                  animate={{ rotate: 360 }}
+                  transition={{ repeat: Infinity, duration: 0.9, ease: 'linear' }}
+                  aria-hidden="true"
+                >
+                  <RefreshCw size={13} />
+                </motion.span>
+              ) : (
+                <LogIn size={13} />
+              )}
+              <span>{signingIn ? 'Signing in...' : 'Connect with GitHub'}</span>
             </span>
             <span className="connect-cta-arrow" aria-hidden="true">
               <ArrowRight size={13} />

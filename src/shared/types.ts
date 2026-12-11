@@ -311,8 +311,10 @@ export interface ExtensionSettings {
   /** Optional safe capability flags populated when secrets are redacted for content scripts. */
   hasGithubToken?: boolean;
   hasLinearApiKey?: boolean;
-  /** Optional GitHub OAuth App Client ID for Device Flow sign-in (no client secret needed). */
+  /** Optional GitHub OAuth App Client ID for Device Flow / Web OAuth sign-in. */
   githubOAuthClientId: string;
+  /** Optional stateless OAuth code-exchange worker URL for 1-click chrome.identity sign-in. */
+  githubOAuthExchangeUrl: string;
   /** Preferred IDE URL scheme when clicking React `_debugSource` file:line links. */
   ideScheme: IdeScheme;
   /** Play a subtle chime when new incoming pins or replies sync from collaborators. */
@@ -420,6 +422,7 @@ export type RuntimeMessage =
   | { type: 'VERIFY_TOKEN'; token: string }
   | { type: 'START_DEVICE_FLOW'; clientId: string }
   | { type: 'POLL_DEVICE_FLOW'; clientId: string; deviceCode: string }
+  | { type: 'START_WEB_OAUTH_FLOW'; clientId?: string; exchangeUrl?: string }
   | { type: 'LIST_LINEAR_TEAMS'; apiKey: string }
   | { type: 'CREATE_LINEAR_ISSUE'; pr: PrRef; pin: PinThread; teamId?: string }
   | { type: 'FETCH_PR_FILES'; pr: PrRef; force?: boolean }
@@ -485,11 +488,15 @@ export const DEFAULT_URL_RULES: UrlRule[] = [
   },
 ];
 
+export const CALQUE_EXTENSION_ID = 'gnpmmikjnlkkolmaoanmdalcdciijpjn';
+export const CALQUE_OAUTH_REDIRECT_URI = `https://${CALQUE_EXTENSION_ID}.chromiumapp.org/github`;
 export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = 'Ov23lircxfpP3gvVGHwq';
+export const DEFAULT_GITHUB_OAUTH_EXCHANGE_URL = '';
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   githubToken: '',
   githubOAuthClientId: DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+  githubOAuthExchangeUrl: DEFAULT_GITHUB_OAUTH_EXCHANGE_URL,
   ideScheme: 'cursor',
   soundNotifications: true,
   linearApiKey: '',

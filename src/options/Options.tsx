@@ -37,7 +37,9 @@ import type {
   UrlRule,
 } from '../shared/types';
 import {
+  CALQUE_OAUTH_REDIRECT_URI,
   DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+  DEFAULT_GITHUB_OAUTH_EXCHANGE_URL,
   DEFAULT_SETTINGS,
   DEFAULT_URL_RULES,
 } from '../shared/types';
@@ -87,7 +89,7 @@ interface RuntimeErrResponse {
 
 type BackgroundResponse = RuntimeOkResponse | RuntimeErrResponse;
 
-type AuthTab = 'device' | 'pat';
+type AuthTab = 'oauth' | 'pat';
 
 interface ActiveDeviceSession extends DeviceFlowStartResult {
   clientId: string;
@@ -145,17 +147,22 @@ const KEYBOARD_SHORTCUTS = [
 export function Options(): React.ReactElement {
   const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
   const [activeSection, setActiveSection] = useState<SectionId>('github');
-  const [authTab, setAuthTab] = useState<AuthTab>('device');
+  const [authTab, setAuthTab] = useState<AuthTab>('oauth');
 
   // PAT auth state
   const [tokenInput, setTokenInput] = useState<string>('');
   const [showToken, setShowToken] = useState<boolean>(false);
   const [verifying, setVerifying] = useState<boolean>(false);
 
-  // Device Flow auth state
+  // GitHub OAuth (1-click Web OAuth + Device Flow fallback) state
   const [oauthClientIdInput, setOauthClientIdInput] = useState<string>(
     DEFAULT_GITHUB_OAUTH_CLIENT_ID
   );
+  const [oauthExchangeUrlInput, setOauthExchangeUrlInput] = useState<string>(
+    DEFAULT_GITHUB_OAUTH_EXCHANGE_URL
+  );
+  const [signingInWebOAuth, setSigningInWebOAuth] = useState<boolean>(false);
+  const [copiedRedirectUri, setCopiedRedirectUri] = useState<boolean>(false);
   const [startingDeviceFlow, setStartingDeviceFlow] = useState<boolean>(false);
   const [deviceSession, setDeviceSession] = useState<ActiveDeviceSession | null>(null);
   const [pollIntervalSec, setPollIntervalSec] = useState<number>(5);
@@ -163,8 +170,10 @@ export function Options(): React.ReactElement {
   const pollTimerRef = useRef<number | null>(null);
   const pollCancelledRef = useRef<boolean>(false);
   const clientIdSaveTimerRef = useRef<number | null>(null);
+  const exchangeUrlSaveTimerRef = useRef<number | null>(null);
   const savedToastTimerRef = useRef<number | null>(null);
   const copiedCodeTimerRef = useRef<number | null>(null);
+  const copiedRedirectTimerRef = useRef<number | null>(null);
 
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccess, setAuthSuccess] = useState<string | null>(null);
@@ -227,6 +236,7 @@ export function Options(): React.ReactElement {
         setSettings(res.settings);
         setTokenInput(res.settings.githubToken);
         setOauthClientIdInput(res.settings.githubOAuthClientId);
+        setOauthExchangeUrlInput(res.settings.githubOAuthExchangeUrl ?? '');
         setLinearSlugInput(res.settings.linearWorkspaceSlug);
         setLinearApiKeyInput(res.settings.linearApiKey);
         if (res.settings.githubToken && !res.settings.githubOAuthClientId) {
@@ -240,6 +250,9 @@ export function Options(): React.ReactElement {
       if (clientIdSaveTimerRef.current !== null) {
         window.clearTimeout(clientIdSaveTimerRef.current);
       }
+      if (exchangeUrlSaveTimerRef.current !== null) {
+        window.clearTimeout(exchangeUrlSaveTimerRef.current);
+      }
       if (linearSaveTimerRef.current !== null) {
         window.clearTimeout(linearSaveTimerRef.current);
       }
@@ -248,6 +261,9 @@ export function Options(): React.ReactElement {
       }
       if (copiedCodeTimerRef.current !== null) {
         window.clearTimeout(copiedCodeTimerRef.current);
+      }
+      if (copiedRedirectTimerRef.current !== null) {
+        window.clearTimeout(copiedRedirectTimerRef.current);
       }
     };
   }, [stopDevicePolling]);
@@ -300,7 +316,7 @@ export function Options(): React.ReactElement {
     });
   };
 
-  // ---- Section 1: GitHub Authentication (Device Flow + PAT) ----
+  // ---- Section 1: GitHub Authentication (Web OAuth, Device Flow fallback & PAT) ----
   const handleOAuthClientIdChange = (nextVal: string) => {
     setOauthClientIdInput(nextVal);
     setSettings((prev) => ({ ...prev, githubOAuthClientId: nextVal }));
@@ -309,8 +325,86 @@ export function Options(): React.ReactElement {
       window.clearTimeout(clientIdSaveTimerRef.current);
     }
     clientIdSaveTimerRef.current = window.setTimeout(() => {
+      clientIdSaveTimerRef.current = null;
       void persistPartial({ githubOAuthClientId: nextVal.trim() }, 'Client ID saved');
     }, 350);
+  };
+
+  const handleOAuthExchangeUrlChange = (nextVal: string) => {
+    setOauthExchangeUrlInput(nextVal);
+    setSettings((prev) => ({ ...prev, githubOAuthExchangeUrl: nextVal }));
+    if (authError) setAuthError(null);
+    if (exchangeUrlSaveTimerRef.current !== null) {
+      window.clearTimeout(exchangeUrlSaveTimerRef.current);
+    }
+    exchangeUrlSaveTimerRef.current = window.setTimeout(() => {
+      exchangeUrlSaveTimerRef.current = null;
+      void persistPartial({ githubOAuthExchangeUrl: nextVal.trim() }, 'Worker URL saved');
+    }, 350);
+  };
+
+  const handleCopyRedirectUri = async () => {
+    try {
+      await navigator.clipboard.writeText(CALQUE_OAUTH_REDIRECT_URI);
+      setCopiedRedirectUri(true);
+      if (copiedRedirectTimerRef.current !== null) {
+        window.clearTimeout(copiedRedirectTimerRef.current);
+      }
+      copiedRedirectTimerRef.current = window.setTimeout(() => {
+        copiedRedirectTimerRef.current = null;
+        setCopiedRedirectUri(false);
+      }, 1800);
+    } catch {
+      // Fallback: read-only input can be selected and copied manually.
+    }
+  };
+
+  const handleStartWebOAuth = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    setAuthError(null);
+    setAuthSuccess(null);
+    stopDevicePolling();
+    setDeviceSession(null);
+
+    const trimmedClientId = oauthClientIdInput.trim() || DEFAULT_GITHUB_OAUTH_CLIENT_ID;
+    const trimmedExchangeUrl = oauthExchangeUrlInput.trim();
+
+    if (clientIdSaveTimerRef.current !== null) {
+      window.clearTimeout(clientIdSaveTimerRef.current);
+      clientIdSaveTimerRef.current = null;
+    }
+    if (exchangeUrlSaveTimerRef.current !== null) {
+      window.clearTimeout(exchangeUrlSaveTimerRef.current);
+      exchangeUrlSaveTimerRef.current = null;
+    }
+
+    setSigningInWebOAuth(true);
+    try {
+      await persistPartial({
+        githubOAuthClientId: trimmedClientId,
+        githubOAuthExchangeUrl: trimmedExchangeUrl,
+      });
+      const res = await sendRuntimeMessage({
+        type: 'START_WEB_OAUTH_FLOW',
+        clientId: trimmedClientId,
+        exchangeUrl: trimmedExchangeUrl,
+      });
+
+      if (!res.ok) {
+        setAuthError(res.error);
+        return;
+      }
+
+      if (res.settings) {
+        setSettings(res.settings);
+        setTokenInput(res.settings.githubToken);
+      }
+      const login = res.user?.login ?? res.settings?.githubUser?.login;
+      setAuthSuccess(login ? `Signed in with GitHub as @${login}` : 'Signed in with GitHub');
+      flashSaved('GitHub connected');
+    } finally {
+      setSigningInWebOAuth(false);
+    }
   };
 
   const scheduleDevicePoll = useCallback(
@@ -682,6 +776,7 @@ export function Options(): React.ReactElement {
   );
 
   const isGithubConnected = Boolean(settings.githubUser || settings.githubToken.trim());
+  const hasWebOAuth = Boolean(oauthExchangeUrlInput.trim());
 
   const linearTeamOptions = useMemo(() => {
     if (linearTeams.length > 0) {
@@ -830,7 +925,7 @@ export function Options(): React.ReactElement {
                   <div className="settings-row-info">
                     <div className="settings-row-title">Authentication method</div>
                     <div className="settings-row-desc">
-                      Use GitHub Device Flow for zero-PAT onboarding or paste a fine-grained token.
+                      Use GitHub OAuth for zero-PAT onboarding or paste a fine-grained token.
                     </div>
                   </div>
                   <div className="settings-row-control">
@@ -842,14 +937,14 @@ export function Options(): React.ReactElement {
                       <button
                         type="button"
                         role="tab"
-                        aria-selected={authTab === 'device'}
-                        className={authTab === 'device' ? 'active' : ''}
+                        aria-selected={authTab === 'oauth'}
+                        className={authTab === 'oauth' ? 'active' : ''}
                         onClick={() => {
-                          setAuthTab('device');
+                          setAuthTab('oauth');
                           setAuthError(null);
                         }}
                       >
-                        {authTab === 'device' && (
+                        {authTab === 'oauth' && (
                           <motion.span
                             layoutId="options-auth-tab"
                             className="segmented-pill"
@@ -859,7 +954,7 @@ export function Options(): React.ReactElement {
                           />
                         )}
                         <span className="segmented-label">
-                          <span>Device Flow</span>
+                          <span>GitHub OAuth</span>
                           <span className="rec-badge">Recommended</span>
                         </span>
                       </button>
@@ -892,9 +987,9 @@ export function Options(): React.ReactElement {
 
                 <div className="settings-block">
                   <AnimatePresence mode="wait" initial={false}>
-                    {authTab === 'device' ? (
+                    {authTab === 'oauth' ? (
                       <motion.div
-                        key="auth-panel-device"
+                        key="auth-panel-oauth"
                         className="auth-panel"
                         initial={{ opacity: 0, y: 4 }}
                         animate={{ opacity: 1, y: 0 }}
@@ -905,31 +1000,65 @@ export function Options(): React.ReactElement {
                           <div className="settings-row-info">
                             <div className="settings-row-title">Sign in with GitHub</div>
                             <div className="settings-row-desc">
-                              Copies an 8-character code and opens{' '}
-                              <span className="inline-code">github.com/login/device</span> — just
-                              paste and authorize.
+                              {hasWebOAuth ? (
+                                <>
+                                  Opens GitHub in a 1-click OAuth popup via{' '}
+                                  <span className="inline-code">chrome.identity</span> — no codes or
+                                  tokens to paste.
+                                </>
+                              ) : (
+                                <>
+                                  Copies an 8-character code and opens{' '}
+                                  <span className="inline-code">github.com/login/device</span> —
+                                  just paste and authorize. Configure an OAuth Exchange Worker URL
+                                  below for 1-click redirect sign-in.
+                                </>
+                              )}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            disabled={startingDeviceFlow || Boolean(deviceSession)}
-                            onClick={() => void handleStartDeviceFlow()}
-                          >
-                            {startingDeviceFlow ? (
-                              <>
-                                <RefreshCw size={13} className="spin" />
-                                <span>Starting...</span>
-                              </>
-                            ) : (
-                              <>
-                                <LogIn size={13} />
-                                <span>
-                                  {settings.githubUser ? 'Re-authenticate' : 'Sign in with GitHub'}
-                                </span>
-                              </>
-                            )}
-                          </button>
+                          {hasWebOAuth ? (
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={signingInWebOAuth}
+                              onClick={() => void handleStartWebOAuth()}
+                            >
+                              {signingInWebOAuth ? (
+                                <>
+                                  <RefreshCw size={13} className="spin" />
+                                  <span>Signing in...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <LogIn size={13} />
+                                  <span>
+                                    {settings.githubUser ? 'Re-authenticate' : 'Sign in with GitHub'}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              disabled={startingDeviceFlow || Boolean(deviceSession)}
+                              onClick={() => void handleStartDeviceFlow()}
+                            >
+                              {startingDeviceFlow ? (
+                                <>
+                                  <RefreshCw size={13} className="spin" />
+                                  <span>Starting...</span>
+                                </>
+                              ) : (
+                                <>
+                                  <LogIn size={13} />
+                                  <span>
+                                    {settings.githubUser ? 'Re-authenticate' : 'Sign in with GitHub'}
+                                  </span>
+                                </>
+                              )}
+                            </button>
+                          )}
                         </div>
 
                         <AnimatePresence initial={false}>
@@ -1027,39 +1156,129 @@ export function Options(): React.ReactElement {
                         <details className="collapsible-note">
                           <summary>
                             <HelpCircle size={13} />
-                            <span>Advanced — use a custom GitHub OAuth Client ID</span>
+                            <span>
+                              Advanced — 1-click redirect worker &amp; custom OAuth Client ID
+                            </span>
                           </summary>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                            <p>
-                              Calque ships with its built-in OAuth Client ID. Override it below if
-                              your organization hosts its own GitHub OAuth App with{' '}
-                              <strong>Enable Device Flow</strong> checked.
-                            </p>
-                            <div className="input-group">
-                              <div className="input-wrap">
-                                <input
-                                  id="github-oauth-client-id"
-                                  type="text"
-                                  className="text-input mono"
-                                  placeholder={DEFAULT_GITHUB_OAUTH_CLIENT_ID}
-                                  value={oauthClientIdInput}
-                                  onChange={(e) => handleOAuthClientIdChange(e.target.value)}
-                                  autoComplete="off"
-                                  aria-label="Custom GitHub OAuth App Client ID"
-                                />
-                              </div>
-                              {oauthClientIdInput.trim() !== DEFAULT_GITHUB_OAUTH_CLIENT_ID && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                            <div>
+                              <label htmlFor="github-oauth-redirect-uri" className="field-label">
+                                Redirect URI
+                              </label>
+                              <div className="input-group">
+                                <div className="input-wrap">
+                                  <input
+                                    id="github-oauth-redirect-uri"
+                                    type="text"
+                                    className="text-input mono"
+                                    value={CALQUE_OAUTH_REDIRECT_URI}
+                                    readOnly
+                                    onFocus={(e) => e.currentTarget.select()}
+                                    aria-label="GitHub OAuth Redirect URI"
+                                  />
+                                </div>
                                 <button
                                   type="button"
-                                  className="btn btn-secondary btn-sm"
-                                  onClick={() => {
-                                    handleOAuthClientIdChange(DEFAULT_GITHUB_OAUTH_CLIENT_ID);
-                                  }}
+                                  className={`btn btn-secondary btn-sm btn-copy ${copiedRedirectUri ? 'copied' : ''}`}
+                                  onClick={() => void handleCopyRedirectUri()}
                                 >
-                                  <RotateCcw size={12} />
-                                  <span>Reset default</span>
+                                  <AnimatePresence mode="popLayout" initial={false}>
+                                    {copiedRedirectUri ? (
+                                      <motion.span
+                                        key="redirect-copied"
+                                        className="btn-morph-content"
+                                        style={{ minWidth: 68 }}
+                                        initial={{ opacity: 0, scale: 0.9 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.9 }}
+                                        transition={{ duration: 0.12, ease: EASE_OUT }}
+                                      >
+                                        <Check size={13} />
+                                        <span>Copied</span>
+                                      </motion.span>
+                                    ) : (
+                                      <motion.span
+                                        key="redirect-copy"
+                                        className="btn-morph-content"
+                                        style={{ minWidth: 68 }}
+                                        initial={{ opacity: 0, scale: 0.9 }}
+                                        animate={{ opacity: 1, scale: 1 }}
+                                        exit={{ opacity: 0, scale: 0.9 }}
+                                        transition={{ duration: 0.12, ease: EASE_OUT }}
+                                      >
+                                        <Copy size={13} />
+                                        <span>Copy</span>
+                                      </motion.span>
+                                    )}
+                                  </AnimatePresence>
                                 </button>
-                              )}
+                              </div>
+                              <div className="field-hint">
+                                Deterministic callback URL for your GitHub OAuth App settings.
+                              </div>
+                            </div>
+
+                            <div>
+                              <label htmlFor="github-oauth-exchange-url" className="field-label">
+                                OAuth Exchange Worker URL (optional)
+                              </label>
+                              <div className="input-group">
+                                <div className="input-wrap">
+                                  <input
+                                    id="github-oauth-exchange-url"
+                                    type="url"
+                                    className="text-input mono"
+                                    placeholder="https://calque-oauth-exchange.<you>.workers.dev"
+                                    value={oauthExchangeUrlInput}
+                                    onChange={(e) => handleOAuthExchangeUrlChange(e.target.value)}
+                                    autoComplete="off"
+                                    aria-label="OAuth Exchange Worker URL"
+                                  />
+                                </div>
+                              </div>
+                              <div className="field-hint">
+                                Stateless code-to-token worker from{' '}
+                                <span className="inline-code">workers/oauth-exchange/</span>. When
+                                set, Sign in with GitHub uses 1-click{' '}
+                                <span className="inline-code">chrome.identity</span> redirect
+                                instead of Device Flow.
+                              </div>
+                            </div>
+
+                            <div>
+                              <label htmlFor="github-oauth-client-id" className="field-label">
+                                Custom GitHub OAuth App Client ID
+                              </label>
+                              <div className="input-group">
+                                <div className="input-wrap">
+                                  <input
+                                    id="github-oauth-client-id"
+                                    type="text"
+                                    className="text-input mono"
+                                    placeholder={DEFAULT_GITHUB_OAUTH_CLIENT_ID}
+                                    value={oauthClientIdInput}
+                                    onChange={(e) => handleOAuthClientIdChange(e.target.value)}
+                                    autoComplete="off"
+                                    aria-label="Custom GitHub OAuth App Client ID"
+                                  />
+                                </div>
+                                {oauthClientIdInput.trim() !== DEFAULT_GITHUB_OAUTH_CLIENT_ID && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary btn-sm"
+                                    onClick={() => {
+                                      handleOAuthClientIdChange(DEFAULT_GITHUB_OAUTH_CLIENT_ID);
+                                    }}
+                                  >
+                                    <RotateCcw size={12} />
+                                    <span>Reset default</span>
+                                  </button>
+                                )}
+                              </div>
+                              <div className="field-hint">
+                                Calque ships with its built-in OAuth Client ID. Override it if your
+                                organization hosts its own GitHub OAuth App.
+                              </div>
                             </div>
                           </div>
                         </details>
