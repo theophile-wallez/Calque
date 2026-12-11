@@ -3,10 +3,17 @@ import {
   mergePinReply,
   sanitizeDrawing,
   serializeDrawingFallbackComment,
+  serializeReviewSummaryComment,
   type DrawingFallbackUpdate,
   type PinStatusFallbackPatch,
 } from '../shared/protocol';
-import { getDemoPins, getSettings, saveDemoPins } from '../shared/storage';
+import {
+  getDemoPins,
+  getSettings,
+  loadPendingPins,
+  saveDemoPins,
+  savePendingPins,
+} from '../shared/storage';
 import type {
   AnchorDrawing,
   LinearIssueLink,
@@ -16,6 +23,8 @@ import type {
   PrImpactSummary,
   PrRef,
   RuntimeMessage,
+  SubmitReviewBatchResult,
+  SyncState,
 } from '../shared/types';
 import { GithubApiError, GithubClient, isPatchForbidden } from './github-client';
 
@@ -53,6 +62,9 @@ export interface SyncEngineOptions {
   fetchImpl?: typeof fetch;
   broadcaster?: (
     message: Extract<RuntimeMessage, { type: 'BROADCAST_PINS_UPDATED' }>
+  ) => Promise<void>;
+  pendingBroadcaster?: (
+    message: Extract<RuntimeMessage, { type: 'BROADCAST_PENDING_UPDATED' }>
   ) => Promise<void>;
 }
 
@@ -293,6 +305,24 @@ function applyPinDrawing(
   };
 }
 
+function toPublishablePin(
+  pin: PinThread,
+  pr: PrRef,
+  now: string
+): Omit<PinThread, 'githubCommentId' | 'githubCommentUrl'> {
+  const {
+    isPending: _isPending,
+    githubCommentId: _commentId,
+    githubCommentUrl: _commentUrl,
+    ...rest
+  } = pin;
+  return {
+    ...rest,
+    pr,
+    updatedAt: now,
+  };
+}
+
 interface GenerationSnapshot {
   global: number;
   pr: number;
@@ -306,10 +336,12 @@ export class SyncEngine {
   private globalGeneration = 0;
   private readonly fetchImpl?: typeof fetch;
   private readonly broadcaster?: SyncEngineOptions['broadcaster'];
+  private readonly pendingBroadcaster?: SyncEngineOptions['pendingBroadcaster'];
 
   constructor(options: SyncEngineOptions = {}) {
     this.fetchImpl = options.fetchImpl;
     this.broadcaster = options.broadcaster;
+    this.pendingBroadcaster = options.pendingBroadcaster;
   }
 
   private getGeneration(key: string): GenerationSnapshot {
@@ -501,6 +533,34 @@ export class SyncEngine {
 
     if (this.broadcaster) {
       await this.broadcaster(message);
+      return;
+    }
+
+    if (typeof chrome === 'undefined' || !chrome.tabs?.query || !chrome.tabs?.sendMessage) {
+      return;
+    }
+
+    try {
+      const tabs = await chrome.tabs.query({});
+      await Promise.allSettled(
+        tabs
+          .filter((tab): tab is chrome.tabs.Tab & { id: number } => typeof tab.id === 'number')
+          .map((tab) => chrome.tabs.sendMessage(tab.id, message).catch(() => undefined))
+      );
+    } catch {
+      // Ignore broadcast errors when tab messaging is unavailable.
+    }
+  }
+
+  async broadcastPendingPins(pr: PrRef, pendingPins: PinThread[]): Promise<void> {
+    const message: Extract<RuntimeMessage, { type: 'BROADCAST_PENDING_UPDATED' }> = {
+      type: 'BROADCAST_PENDING_UPDATED',
+      pr,
+      pendingPins,
+    };
+
+    if (this.pendingBroadcaster) {
+      await this.pendingBroadcaster(message);
       return;
     }
 
@@ -1077,6 +1137,211 @@ export class SyncEngine {
       }
 
       return { pins: nextPins, lastSyncedAt };
+    });
+  }
+
+  async submitReviewBatch(
+    pr: PrRef,
+    opts?: { pinIds?: string[]; summaryNote?: string; actor?: string }
+  ): Promise<SubmitReviewBatchResult> {
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const pendingPins = await loadPendingPins(pr);
+      const targetIdSet =
+        opts?.pinIds && opts.pinIds.length > 0 ? new Set(opts.pinIds) : null;
+      const targets = targetIdSet
+        ? pendingPins.filter((pin) => targetIdSet.has(pin.id))
+        : pendingPins;
+
+      if (targets.length === 0) {
+        await this.hydrateCache(pr, false);
+        const cached = this.cache.get(key);
+        const currentPins = cached?.pins ?? (pr.isDemo ? await getDemoPins(pr) : []);
+        const state: SyncState = {
+          pr,
+          pins: currentPins,
+          status: cached ? 'synced' : 'idle',
+          ...(cached?.lastSyncedAt ? { lastSyncedAt: cached.lastSyncedAt } : {}),
+          ...(cached?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: cached.rateLimitRemaining }
+            : {}),
+          ...(pr.isDemo ? { matchSource: 'demo' } : {}),
+        };
+        return {
+          state,
+          pendingPins,
+          submittedIds: [],
+          failed: [],
+        };
+      }
+
+      const startGlobalGen = this.globalGeneration;
+
+      if (pr.isDemo) {
+        const now = new Date().toISOString();
+        const currentDemoPins = await getDemoPins(pr);
+        let nextPins = [...currentDemoPins];
+        const submittedIds: string[] = [];
+        const submittedIdSet = new Set<string>();
+
+        for (const target of targets) {
+          const cleanPin: PinThread = toPublishablePin(target, pr, now);
+          nextPins = upsertPinInList(nextPins, cleanPin);
+          submittedIds.push(cleanPin.id);
+          submittedIdSet.add(cleanPin.id);
+        }
+
+        await saveDemoPins(pr, nextPins);
+        const remainingPending = await savePendingPins(
+          pr,
+          pendingPins.filter((pin) => !submittedIdSet.has(pin.id))
+        );
+
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt: now });
+          await this.broadcastPinsUpdated(pr, nextPins, now);
+          await this.broadcastPendingPins(pr, remainingPending);
+        }
+
+        return {
+          state: {
+            pr,
+            pins: nextPins,
+            status: 'synced',
+            lastSyncedAt: now,
+            matchSource: 'demo',
+          },
+          pendingPins: remainingPending,
+          submittedIds,
+          failed: [],
+        };
+      }
+
+      const settings = await getSettings();
+      const token = settings.githubToken.trim();
+      if (!token) {
+        const authError =
+          'GitHub token is not configured. Open Calque settings to add a Personal Access Token.';
+        await this.hydrateCache(pr, false);
+        const cached = this.cache.get(key);
+        return {
+          state: {
+            pr,
+            pins: cached?.pins ?? [],
+            status: 'unauthenticated',
+            error: authError,
+            ...(cached?.lastSyncedAt ? { lastSyncedAt: cached.lastSyncedAt } : {}),
+            ...(cached?.rateLimitRemaining !== undefined
+              ? { rateLimitRemaining: cached.rateLimitRemaining }
+              : {}),
+          },
+          pendingPins,
+          submittedIds: [],
+          failed: targets.map((pin) => ({ pinId: pin.id, error: authError })),
+        };
+      }
+
+      try {
+        await this.hydrateCache(pr, true);
+      } catch {
+        // Best-effort cold-start hydration; continue submitting targets so per-pin outcomes are preserved.
+      }
+
+      const client = new GithubClient(token, this.fetchImpl);
+      const existingBefore = this.cache.get(key);
+      let nextPins = [...(existingBefore?.pins ?? [])];
+      const submittedIds: string[] = [];
+      const submittedPins: PinThread[] = [];
+      const submittedIdSet = new Set<string>();
+      const failed: Array<{ pinId: string; error: string }> = [];
+      let lastSyncedAt = existingBefore?.lastSyncedAt ?? new Date().toISOString();
+
+      for (const target of targets) {
+        const now = new Date().toISOString();
+        const cleanPin = toPublishablePin(target, pr, now);
+        try {
+          const created = await client.createPinComment(pr, cleanPin);
+          submittedIds.push(created.id);
+          submittedPins.push(created);
+          submittedIdSet.add(created.id);
+          nextPins = upsertPinInList(nextPins, created);
+          lastSyncedAt = now;
+        } catch (err: unknown) {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          failed.push({ pinId: target.id, error: errorMessage });
+        }
+      }
+
+      const remainingPending = await savePendingPins(
+        pr,
+        pendingPins.filter((pin) => !submittedIdSet.has(pin.id))
+      );
+
+      let summaryPosted: boolean | undefined;
+      const trimmedSummary = opts?.summaryNote?.trim() ?? '';
+      if (trimmedSummary.length > 0 && submittedPins.length > 0) {
+        const actor =
+          opts?.actor?.trim() ||
+          settings.githubUser?.login ||
+          submittedPins[0]?.author ||
+          'calque';
+        const summaryBody = serializeReviewSummaryComment({
+          pr,
+          pins: submittedPins,
+          summaryNote: trimmedSummary,
+          actor,
+        });
+        try {
+          await this.postRawPrComment(pr, summaryBody);
+          summaryPosted = true;
+        } catch {
+          summaryPosted = false;
+        }
+      }
+
+      const existing = this.cache.get(key);
+      if (this.globalGeneration === startGlobalGen) {
+        if (submittedPins.length > 0) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, {
+            pins: nextPins,
+            lastSyncedAt,
+            ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+            ...(existing?.rateLimitRemaining !== undefined
+              ? { rateLimitRemaining: existing.rateLimitRemaining }
+              : {}),
+          });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        await this.broadcastPendingPins(pr, remainingPending);
+      }
+
+      const state: SyncState = {
+        pr,
+        pins: nextPins,
+        status: failed.length > 0 && submittedPins.length === 0 ? 'error' : 'synced',
+        lastSyncedAt,
+        ...(failed.length > 0
+          ? {
+              error:
+                submittedPins.length > 0
+                  ? `Submitted ${submittedPins.length} pin(s); ${failed.length} failed.`
+                  : failed[0]?.error ?? 'Failed to submit review batch.',
+            }
+          : {}),
+        ...(existing?.rateLimitRemaining !== undefined
+          ? { rateLimitRemaining: existing.rateLimitRemaining }
+          : {}),
+      };
+
+      return {
+        state,
+        pendingPins: remainingPending,
+        submittedIds,
+        failed,
+        ...(summaryPosted !== undefined ? { summaryPosted } : {}),
+      };
     });
   }
 }

@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   Check,
+  Clock,
   Gauge,
   Play,
   Snowflake,
@@ -125,6 +126,7 @@ interface RenderSvgShapeOptions {
   key: string;
   selected?: boolean;
   dim?: boolean;
+  isPending?: boolean;
   interactive?: boolean;
   title?: string;
   onClick?: (e: React.MouseEvent) => void;
@@ -194,6 +196,7 @@ function renderSvgShape(
   const hitSw = Math.max(14, sw + 12);
   const fillOpacity = opts.selected ? 0.16 : 0.1;
   const groupOpacity = opts.dim ? 0.62 : 1;
+  const dashArray = opts.isPending ? '6 4' : undefined;
 
   const hitHandlers = opts.interactive
     ? {
@@ -238,6 +241,7 @@ function renderSvgShape(
           stroke={haloColor}
           strokeWidth={haloSw}
           strokeLinejoin="round"
+          strokeDasharray={dashArray}
         />
         <rect
           x={x}
@@ -249,6 +253,7 @@ function renderSvgShape(
           stroke={geom.color}
           strokeWidth={mainSw}
           strokeLinejoin="round"
+          strokeDasharray={dashArray}
         />
         {hitHandlers && (
           <rect
@@ -293,6 +298,7 @@ function renderSvgShape(
           fill="none"
           stroke={haloColor}
           strokeWidth={haloSw}
+          strokeDasharray={dashArray}
         />
         <ellipse
           cx={cx}
@@ -302,6 +308,7 @@ function renderSvgShape(
           fill="none"
           stroke={geom.color}
           strokeWidth={mainSw}
+          strokeDasharray={dashArray}
         />
         {hitHandlers && (
           <ellipse
@@ -331,6 +338,7 @@ function renderSvgShape(
           stroke={haloColor}
           strokeWidth={haloSw}
           strokeLinecap="round"
+          strokeDasharray={dashArray}
         />
         <line
           x1={geom.start.x}
@@ -340,6 +348,7 @@ function renderSvgShape(
           stroke={geom.color}
           strokeWidth={mainSw}
           strokeLinecap="round"
+          strokeDasharray={dashArray}
         />
         {hitHandlers && (
           <line
@@ -392,6 +401,7 @@ function renderSvgShape(
             stroke={haloColor}
             strokeWidth={haloSw}
             strokeLinecap="round"
+            strokeDasharray={dashArray}
           />
         )}
         <polygon
@@ -410,6 +420,7 @@ function renderSvgShape(
             stroke={geom.color}
             strokeWidth={mainSw}
             strokeLinecap="round"
+            strokeDasharray={dashArray}
           />
         )}
         <polygon
@@ -460,6 +471,7 @@ function renderSvgShape(
         strokeWidth={haloSw}
         strokeLinecap="round"
         strokeLinejoin="round"
+        strokeDasharray={dashArray}
       />
       <path
         d={pathD}
@@ -468,6 +480,7 @@ function renderSvgShape(
         strokeWidth={mainSw}
         strokeLinecap="round"
         strokeLinejoin="round"
+        strokeDasharray={dashArray}
       />
       {hitHandlers && (
         <path
@@ -713,13 +726,16 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
               if (resolved.status === 'detached' || !resolved.drawingGeometry) return null;
               if (!isDrawingInViewport(resolved.drawingGeometry)) return null;
               const isSelected = pin.id === activePinId || pin.id === hoveredPinId;
-              const isDim = pin.status === 'resolved' && !isSelected;
+              const isDim = !pin.isPending && pin.status === 'resolved' && !isSelected;
               return renderSvgShape(resolved.drawingGeometry, {
                 key: `drawing-${pin.id}`,
                 selected: isSelected,
                 dim: isDim,
+                isPending: Boolean(pin.isPending),
                 interactive: mode !== 'draw',
-                title: `#${index} · ${pin.author} — ${pin.body.slice(0, 80)}`,
+                title: pin.isPending
+                  ? `Draft · ${pin.author} — ${pin.body.slice(0, 80)}`
+                  : `#${index} · ${pin.author} — ${pin.body.slice(0, 80)}`,
                 onClick: () => onSelectPin(pin.id),
                 onMouseEnter: () => onHoverPin(pin.id),
                 onMouseLeave: () => onHoverPin(null),
@@ -760,8 +776,9 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
             const isHighlighted = pin.id === activePinId || pin.id === hoveredPinId;
             const regionClasses = [
               'pinpr-region-box',
-              pin.status === 'fixed' ? 'pinpr-region-box--fixed' : '',
-              pin.status === 'resolved' ? 'pinpr-region-box--resolved' : '',
+              pin.isPending ? 'pinpr-region-box--pending' : '',
+              !pin.isPending && pin.status === 'fixed' ? 'pinpr-region-box--fixed' : '',
+              !pin.isPending && pin.status === 'resolved' ? 'pinpr-region-box--resolved' : '',
               isHighlighted ? 'pinpr-region-box--active' : '',
             ]
               .filter(Boolean)
@@ -814,8 +831,9 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
             }
 
             const isActive = pin.id === activePinId;
-            const isFixed = pin.status === 'fixed';
-            const isResolved = pin.status === 'resolved';
+            const isPending = Boolean(pin.isPending);
+            const isFixed = !isPending && pin.status === 'fixed';
+            const isResolved = !isPending && pin.status === 'resolved';
             const hasMotion = Boolean(pin.motionClip);
             const hasReplay = Boolean(pin.replaySteps && pin.replaySteps.length > 0);
             const drawingColor = pin.anchor.drawing?.color;
@@ -823,6 +841,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
 
             const classes = [
               'pinpr-pin-marker',
+              isPending ? 'pinpr-pin-pending' : '',
               isFixed ? 'pinpr-pin-marker--fixed' : '',
               isResolved ? 'pinpr-pin-marker--resolved' : '',
               isActive ? 'pinpr-pin-marker--active' : '',
@@ -830,15 +849,17 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
               .filter(Boolean)
               .join(' ');
 
-            const statusText = isFixed
-              ? 'Fixed · to verify'
-              : isResolved
-                ? 'Resolved'
-                : 'Open';
+            const statusText = isPending
+              ? 'Draft · unsent'
+              : isFixed
+                ? 'Fixed · to verify'
+                : isResolved
+                  ? 'Resolved'
+                  : 'Open';
 
             const markerStyle: React.CSSProperties = {
               transformOrigin: 'bottom left',
-              ...(drawingColor && !isFixed && !isResolved
+              ...(drawingColor && !isPending && !isFixed && !isResolved
                 ? {
                     borderColor: drawingColor,
                     ...(isActive
@@ -873,7 +894,11 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                   whileHover={{ scale: 1.14, opacity: 1 }}
                   whileTap={{ scale: 0.94 }}
                   transition={PIN_SPRING}
-                  title={`#${index} · ${pin.author} (${statusText} · ${pin.category}) — ${pin.body.slice(0, 80)}`}
+                  title={
+                    isPending
+                      ? `Draft · ${pin.author} (${statusText} · ${pin.category}) — ${pin.body.slice(0, 80)}`
+                      : `#${index} · ${pin.author} (${statusText} · ${pin.category}) — ${pin.body.slice(0, 80)}`
+                  }
                   onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -886,7 +911,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                     <span
                       className="pinpr-pin-pulse"
                       style={
-                        drawingColor && !isFixed && !isResolved
+                        drawingColor && !isPending && !isFixed && !isResolved
                           ? { borderColor: drawingColor }
                           : undefined
                       }
@@ -921,8 +946,18 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                     />
                   )}
 
+                  {/* Pending draft indicator */}
+                  {isPending && (
+                    <span
+                      className="calque-pin-pending-badge"
+                      title="Draft — staged in pending review"
+                    >
+                      <Clock size={8} strokeWidth={2.8} />
+                    </span>
+                  )}
+
                   {/* Reply count pill */}
-                  {replyCount > 0 && (
+                  {!isPending && replyCount > 0 && (
                     <span
                       className="pinpr-pin-reply-pill"
                       title={`${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`}

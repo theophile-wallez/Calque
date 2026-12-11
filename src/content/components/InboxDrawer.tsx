@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowUpRight,
   Check,
+  Clock,
   ExternalLink,
   GitPullRequest,
   Inbox,
@@ -11,7 +12,9 @@ import {
   Play,
   RefreshCw,
   Search,
+  Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { PinThread, PrRef, SyncState } from '../../shared/types';
@@ -27,15 +30,19 @@ export interface InboxDrawerProps {
   activePinId: string | null;
   syncStatus: SyncState['status'];
   lastSyncedAt?: string;
+  pendingCount?: number;
   onClose: () => void;
   onSelectPin: (pin: PinThread) => void;
   onNavigateAndSelect: (pin: PinThread) => void;
   onReplayPin?: (pin: PinThread) => void;
+  onSubmitAllPending?: () => void;
+  onPostPendingNow?: (pin: PinThread) => void;
+  onDiscardPending?: (pinId: string) => void;
   onCopyAllForAi: () => void;
   onRefresh: () => void;
 }
 
-type FilterTab = 'open' | 'fixed' | 'resolved' | 'all';
+type FilterTab = 'pending' | 'open' | 'fixed' | 'resolved' | 'all';
 
 function formatSyncTime(iso?: string): string {
   if (!iso) return 'Not synced yet';
@@ -68,10 +75,14 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
   activePinId,
   syncStatus,
   lastSyncedAt,
+  pendingCount,
   onClose,
   onSelectPin,
   onNavigateAndSelect,
   onReplayPin,
+  onSubmitAllPending,
+  onPostPendingNow,
+  onDiscardPending,
   onCopyAllForAi,
   onRefresh,
 }) => {
@@ -92,34 +103,59 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
 
   const pinNumberMap = useMemo(() => {
     const map = new Map<string, number>();
-    pins.forEach((p, idx) => map.set(p.id, idx + 1));
+    let publishedIdx = 0;
+    for (const p of pins) {
+      if (!p.isPending) {
+        publishedIdx += 1;
+        map.set(p.id, publishedIdx);
+      }
+    }
     return map;
   }, [pins]);
 
   const counts = useMemo(() => {
+    let pendingLocal = 0;
     let openCount = 0;
     let fixedCount = 0;
     let resolvedCount = 0;
     for (const p of pins) {
+      if (p.isPending) {
+        pendingLocal += 1;
+        continue;
+      }
       if (p.status === 'resolved') resolvedCount += 1;
       else if (p.status === 'fixed') fixedCount += 1;
       else openCount += 1;
     }
-    return { open: openCount, fixed: fixedCount, resolved: resolvedCount, all: pins.length };
-  }, [pins]);
+    return {
+      pending: pendingCount ?? pendingLocal,
+      open: openCount,
+      fixed: fixedCount,
+      resolved: resolvedCount,
+      all: pins.length,
+    };
+  }, [pins, pendingCount]);
+
+  // If the last pending pin was submitted/discarded while viewing Pending, switch back to Open
+  useEffect(() => {
+    if (tab === 'pending' && counts.pending === 0) {
+      setTab('open');
+    }
+  }, [tab, counts.pending]);
 
   const grouped = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = pins.filter((p) => {
-      if (tab === 'open' && p.status !== 'open') return false;
-      if (tab === 'fixed' && p.status !== 'fixed') return false;
-      if (tab === 'resolved' && p.status !== 'resolved') return false;
+      if (tab === 'pending' && !p.isPending) return false;
+      if (tab === 'open' && (p.isPending || p.status !== 'open')) return false;
+      if (tab === 'fixed' && (p.isPending || p.status !== 'fixed')) return false;
+      if (tab === 'resolved' && (p.isPending || p.status !== 'resolved')) return false;
       if (!q) return true;
       const haystack = [
         p.body,
         p.author,
         p.category,
-        p.status,
+        p.isPending ? 'pending draft unsent' : p.status,
         p.anchor.route,
         p.anchor.reactComponent ?? '',
         p.anchor.debugSource?.fileName ?? '',
@@ -175,9 +211,13 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
     }, 1800);
   };
 
-  const filterTabs: Array<{ id: FilterTab; label: string }> = [
+  const hasPendingTab = counts.pending > 0;
+  const filterTabs: Array<{ id: FilterTab; label: string; isPendingTab?: boolean }> = [
+    ...(hasPendingTab
+      ? [{ id: 'pending' as const, label: `Pending (${counts.pending})`, isPendingTab: true }]
+      : []),
     { id: 'open', label: `Open (${counts.open})` },
-    { id: 'fixed', label: `To verify (${counts.fixed})` },
+    { id: 'fixed', label: `${hasPendingTab ? 'Verify' : 'To verify'} (${counts.fixed})` },
     { id: 'resolved', label: `Resolved (${counts.resolved})` },
     { id: 'all', label: `All (${counts.all})` },
   ];
@@ -192,8 +232,9 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
     staggerIndex += 1;
     const num = pinNumberMap.get(pin.id) ?? 0;
     const isActive = pin.id === activePinId;
-    const isFixed = pin.status === 'fixed';
-    const isResolved = pin.status === 'resolved';
+    const isPending = Boolean(pin.isPending);
+    const isFixed = !isPending && pin.status === 'fixed';
+    const isResolved = !isPending && pin.status === 'resolved';
 
     const handleClick = () => {
       if (kind === 'other') {
@@ -203,24 +244,30 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
       }
     };
 
-    const statusDotClass = isFixed
-      ? 'pinpr-drawer-status-dot--fixed'
-      : isResolved
-        ? 'pinpr-drawer-status-dot--resolved'
-        : 'pinpr-drawer-status-dot--open';
+    const statusDotClass = isPending
+      ? 'pinpr-drawer-status-dot--pending'
+      : isFixed
+        ? 'pinpr-drawer-status-dot--fixed'
+        : isResolved
+          ? 'pinpr-drawer-status-dot--resolved'
+          : 'pinpr-drawer-status-dot--open';
 
-    const statusTitle = isFixed
-      ? 'Fixed · awaiting verification'
-      : isResolved
-        ? 'Resolved'
-        : 'Open';
+    const statusTitle = isPending
+      ? 'Pending · unsent draft'
+      : isFixed
+        ? 'Fixed · awaiting verification'
+        : isResolved
+          ? 'Resolved'
+          : 'Open';
 
     return (
       <motion.div
         key={`${tab}-${pin.id}`}
         role="button"
         tabIndex={0}
-        className={`pinpr-drawer-item ${isActive ? 'pinpr-drawer-item--active' : ''}`}
+        className={`pinpr-drawer-item ${isPending ? 'pinpr-drawer-item--pending' : ''} ${
+          isActive ? 'pinpr-drawer-item--active' : ''
+        }`}
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{
@@ -242,19 +289,26 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
               className={`pinpr-drawer-status-dot ${statusDotClass}`}
               title={statusTitle}
             />
-            <span
-              className={`pinpr-drawer-item-num ${
-                isFixed
-                  ? 'pinpr-drawer-item-num--fixed'
-                  : isResolved
-                    ? 'pinpr-drawer-item-num--resolved'
-                    : ''
-              }`}
-            >
-              {isResolved || isFixed ? <Check size={11} strokeWidth={3} /> : num}
-            </span>
+            {isPending ? (
+              <span className="calque-pending-badge calque-pending-badge--sm">
+                <Clock size={9} />
+                Pending
+              </span>
+            ) : (
+              <span
+                className={`pinpr-drawer-item-num ${
+                  isFixed
+                    ? 'pinpr-drawer-item-num--fixed'
+                    : isResolved
+                      ? 'pinpr-drawer-item-num--resolved'
+                      : ''
+                }`}
+              >
+                {isResolved || isFixed ? <Check size={11} strokeWidth={3} /> : num}
+              </span>
+            )}
             <span className={`pinpr-pill pinpr-cat-${pin.category}`}>{pin.category}</span>
-            {pin.linearIssue && (
+            {!isPending && pin.linearIssue && (
               <a
                 href={pin.linearIssue.url}
                 target="_blank"
@@ -330,15 +384,50 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
               {pin.anchor.reactComponent ? ` · ${pin.anchor.reactComponent}` : ` · <${pin.anchor.tagName}>`}
             </span>
           </div>
-          {pin.replies.length > 0 && (
-            <span
-              className="pinpr-ctx-badge"
-              style={{ padding: '1px 6px', fontSize: 10, gap: 3, flexShrink: 0 }}
-              title={`${pin.replies.length} ${pin.replies.length === 1 ? 'reply' : 'replies'}`}
-            >
-              <MessageSquare size={9} />
-              {pin.replies.length}
-            </span>
+          {isPending ? (
+            <div className="calque-drawer-pending-actions">
+              {onPostPendingNow && (
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                  style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPostPendingNow(pin);
+                  }}
+                  title="Publish this draft immediately"
+                >
+                  <Send size={9} />
+                  Post now
+                </button>
+              )}
+              {onDiscardPending && (
+                <button
+                  type="button"
+                  className="pinpr-icon-btn pinpr-icon-btn--danger"
+                  style={{ width: 22, height: 22 }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDiscardPending(pin.id);
+                  }}
+                  title="Discard draft"
+                  aria-label="Discard draft"
+                >
+                  <Trash2 size={11} />
+                </button>
+              )}
+            </div>
+          ) : (
+            pin.replies.length > 0 && (
+              <span
+                className="pinpr-ctx-badge"
+                style={{ padding: '1px 6px', fontSize: 10, gap: 3, flexShrink: 0 }}
+                title={`${pin.replies.length} ${pin.replies.length === 1 ? 'reply' : 'replies'}`}
+              >
+                <MessageSquare size={9} />
+                {pin.replies.length}
+              </span>
+            )
           )}
         </div>
       </motion.div>
@@ -437,8 +526,8 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
               </AnimatePresence>
             </button>
 
-            {/* 4 Filter tabs with shared-element gliding indicator */}
-            <div className="pinpr-drawer-tabs">
+            {/* Filter tabs with shared-element gliding indicator */}
+            <div className={`pinpr-drawer-tabs ${hasPendingTab ? 'pinpr-drawer-tabs--5' : ''}`}>
               {filterTabs.map((item) => {
                 const isActive = tab === item.id;
                 return (
@@ -452,9 +541,11 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
                       background: 'transparent',
                       boxShadow: 'none',
                       overflow: 'visible',
-                      ...(item.id === 'fixed' && counts.fixed > 0 && !isActive
-                        ? { color: '#d8b4fe' }
-                        : {}),
+                      ...(item.id === 'pending' && !isActive
+                        ? { color: '#fcd34d' }
+                        : item.id === 'fixed' && counts.fixed > 0 && !isActive
+                          ? { color: '#d8b4fe' }
+                          : {}),
                     }}
                   >
                     {isActive && (
@@ -476,6 +567,7 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
+                      {item.isPendingTab && <span className="calque-pending-tab-dot" />}
                       {item.label}
                     </span>
                   </button>
@@ -498,6 +590,25 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
 
           {/* Grouped pin lists */}
           <div className="pinpr-drawer-list pinpr-scroll">
+            {tab === 'pending' && counts.pending > 0 && (
+              <div className="calque-drawer-pending-bar">
+                <span className="calque-drawer-pending-bar-text">
+                  {counts.pending} staged {counts.pending === 1 ? 'comment' : 'comments'} ready to publish
+                </span>
+                {onSubmitAllPending && (
+                  <button
+                    type="button"
+                    className="calque-submit-review-btn"
+                    style={{ height: 26, padding: '0 10px', fontSize: 11 }}
+                    onClick={onSubmitAllPending}
+                  >
+                    <Send size={10} />
+                    Submit all
+                  </button>
+                )}
+              </div>
+            )}
+
             {grouped.totalFiltered === 0 ? (
               <div className="pinpr-drawer-empty">
                 <Inbox size={22} style={{ opacity: 0.45 }} />

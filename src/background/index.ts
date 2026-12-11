@@ -1,7 +1,14 @@
 import { startDevReload } from '../dev/dev-reload-worker';
 import { sanitizeDrawing } from '../shared/protocol';
-import { getSettings, saveSettings } from '../shared/storage';
-import type { ExtensionSettings, RuntimeMessage } from '../shared/types';
+import {
+  clearPendingPins,
+  getSettings,
+  loadPendingPins,
+  removePendingPin,
+  saveSettings,
+  upsertPendingPin,
+} from '../shared/storage';
+import type { ExtensionSettings, PinThread, RuntimeMessage } from '../shared/types';
 import { matchUrlToPr } from '../shared/url-matcher';
 import { pollGithubDeviceFlow, startGithubDeviceFlow } from './device-flow';
 import { GithubApiError, GithubClient } from './github-client';
@@ -19,7 +26,11 @@ if (typeof chrome !== 'undefined' && chrome.storage?.local?.setAccessLevel) {
 
 const syncEngine = new SyncEngine();
 
-const CONTENT_ALLOWED_SETTING_KEYS = new Set<string>(['soundNotifications', 'demoPersona']);
+const CONTENT_ALLOWED_SETTING_KEYS = new Set<string>([
+  'soundNotifications',
+  'demoPersona',
+  'reviewMode',
+]);
 
 function isExtensionPageSender(sender?: chrome.runtime.MessageSender): boolean {
   if (!sender) {
@@ -91,6 +102,9 @@ export async function handleRuntimeMessage(
         }
         if (incoming.demoPersona === 'Designer' || incoming.demoPersona === 'Developer') {
           safePartial.demoPersona = incoming.demoPersona;
+        }
+        if (incoming.reviewMode === 'batch' || incoming.reviewMode === 'instant') {
+          safePartial.reviewMode = incoming.reviewMode;
         }
         const settings = await saveSettings(safePartial);
         return { ok: true, settings: redactSettingsForContent(settings) };
@@ -323,7 +337,62 @@ export async function handleRuntimeMessage(
       return { ok: true, ...result };
     }
 
-    case 'BROADCAST_PINS_UPDATED': {
+    case 'GET_PENDING_PINS': {
+      const pendingPins = await loadPendingPins(message.pr);
+      return { ok: true, pendingPins };
+    }
+
+    case 'SAVE_PENDING_PIN': {
+      if (!message.pin || typeof message.pin.id !== 'string' || message.pin.id.trim().length === 0) {
+        return { ok: false, error: 'Invalid pending pin: missing id.' };
+      }
+
+      let nextAnchor = message.pin.anchor;
+      if (message.pin.anchor?.drawing !== undefined) {
+        const cleanDrawing = sanitizeDrawing(message.pin.anchor.drawing);
+        if (!cleanDrawing) {
+          return { ok: false, error: 'Invalid drawing payload' };
+        }
+        nextAnchor = {
+          ...message.pin.anchor,
+          drawing: cleanDrawing,
+        };
+      }
+
+      const normalizedPin: PinThread = {
+        ...message.pin,
+        id: message.pin.id.trim(),
+        pr: message.pr,
+        anchor: nextAnchor,
+        isPending: true,
+      };
+      const pendingPins = await upsertPendingPin(message.pr, normalizedPin);
+      await syncEngine.broadcastPendingPins(message.pr, pendingPins);
+      return { ok: true, pendingPins };
+    }
+
+    case 'DELETE_PENDING_PIN': {
+      const pendingPins = await removePendingPin(message.pr, message.pinId);
+      await syncEngine.broadcastPendingPins(message.pr, pendingPins);
+      return { ok: true, pendingPins };
+    }
+
+    case 'CLEAR_PENDING_PINS': {
+      const pendingPins = await clearPendingPins(message.pr);
+      await syncEngine.broadcastPendingPins(message.pr, pendingPins);
+      return { ok: true, pendingPins };
+    }
+
+    case 'SUBMIT_REVIEW_BATCH': {
+      const result = await syncEngine.submitReviewBatch(message.pr, {
+        ...(message.pinIds !== undefined ? { pinIds: message.pinIds } : {}),
+        ...(message.summaryNote !== undefined ? { summaryNote: message.summaryNote } : {}),
+      });
+      return { ok: true, ...result };
+    }
+
+    case 'BROADCAST_PINS_UPDATED':
+    case 'BROADCAST_PENDING_UPDATED': {
       return { ok: true };
     }
 

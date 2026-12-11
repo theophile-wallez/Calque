@@ -90,6 +90,10 @@ function demoPinsKey(pr: PrRef): string {
   return `${STORAGE_PREFIX}demo:${pr.owner}/${pr.repo}#${pr.prNumber}`;
 }
 
+function pendingPinsKey(pr: PrRef): string {
+  return `${STORAGE_PREFIX}pending:${pr.isDemo ? 'demo:' : ''}${pr.owner}/${pr.repo}#${pr.prNumber}`;
+}
+
 export async function getSettings(): Promise<ExtensionSettings> {
   const stored = await readKey<Partial<ExtensionSettings>>(SETTINGS_KEY);
   if (!stored || typeof stored !== 'object') {
@@ -137,6 +141,10 @@ export async function getSettings(): Promise<ExtensionSettings> {
         : DEFAULT_SETTINGS.demoPersona,
     autoActivate:
       typeof stored.autoActivate === 'boolean' ? stored.autoActivate : DEFAULT_SETTINGS.autoActivate,
+    reviewMode:
+      stored.reviewMode === 'instant' || stored.reviewMode === 'batch'
+        ? stored.reviewMode
+        : DEFAULT_SETTINGS.reviewMode,
   };
 
   if (stored.githubUser) {
@@ -160,6 +168,10 @@ export function saveSettings(
     const next: ExtensionSettings = {
       ...current,
       ...partial,
+      reviewMode:
+        partial.reviewMode === 'instant' || partial.reviewMode === 'batch'
+          ? partial.reviewMode
+          : current.reviewMode,
     };
 
     if (partial.githubUser === undefined && 'githubUser' in partial) {
@@ -182,4 +194,81 @@ export async function getDemoPins(pr: PrRef): Promise<PinThread[]> {
 
 export async function saveDemoPins(pr: PrRef, pins: PinThread[]): Promise<void> {
   await writeKey(demoPinsKey(pr), pins);
+}
+
+const pendingPinsWriteQueues = new Map<string, Promise<unknown>>();
+
+function enqueuePendingWrite<T>(key: string, task: () => Promise<T>): Promise<T> {
+  const prev = pendingPinsWriteQueues.get(key) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const tail = next.catch(() => undefined);
+  pendingPinsWriteQueues.set(key, tail);
+  void tail.finally(() => {
+    if (pendingPinsWriteQueues.get(key) === tail) {
+      pendingPinsWriteQueues.delete(key);
+    }
+  });
+  return next;
+}
+
+function normalizePendingPin(pin: PinThread, pr: PrRef): PinThread {
+  return {
+    ...pin,
+    pr: pin.pr ?? pr,
+    isPending: true,
+  };
+}
+
+async function readPendingPinsRaw(pr: PrRef): Promise<PinThread[]> {
+  const stored = await readKey<PinThread[]>(pendingPinsKey(pr));
+  if (!Array.isArray(stored)) {
+    return [];
+  }
+  return stored.map((pin) => normalizePendingPin(pin, pr));
+}
+
+export async function loadPendingPins(pr: PrRef): Promise<PinThread[]> {
+  return readPendingPinsRaw(pr);
+}
+
+export function savePendingPins(pr: PrRef, pins: PinThread[]): Promise<PinThread[]> {
+  const key = pendingPinsKey(pr);
+  return enqueuePendingWrite(key, async () => {
+    const normalized = pins.map((pin) => normalizePendingPin(pin, pr));
+    await writeKey(key, normalized);
+    return normalized;
+  });
+}
+
+export function upsertPendingPin(pr: PrRef, pin: PinThread): Promise<PinThread[]> {
+  const key = pendingPinsKey(pr);
+  return enqueuePendingWrite(key, async () => {
+    const current = await readPendingPinsRaw(pr);
+    const normalized: PinThread = { ...pin, pr, isPending: true };
+    const existingIndex = current.findIndex((existing) => existing.id === normalized.id);
+    const next =
+      existingIndex === -1
+        ? [...current, normalized]
+        : current.map((existing, idx) => (idx === existingIndex ? normalized : existing));
+    await writeKey(key, next);
+    return next;
+  });
+}
+
+export function removePendingPin(pr: PrRef, pinId: string): Promise<PinThread[]> {
+  const key = pendingPinsKey(pr);
+  return enqueuePendingWrite(key, async () => {
+    const current = await readPendingPinsRaw(pr);
+    const next = current.filter((existing) => existing.id !== pinId);
+    await writeKey(key, next);
+    return next;
+  });
+}
+
+export function clearPendingPins(pr: PrRef): Promise<PinThread[]> {
+  const key = pendingPinsKey(pr);
+  return enqueuePendingWrite(key, async () => {
+    await writeKey<PinThread[]>(key, []);
+    return [];
+  });
 }

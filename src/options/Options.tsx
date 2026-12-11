@@ -30,6 +30,7 @@ import type {
   GithubUser,
   IdeScheme,
   LinearTeam,
+  ReviewSubmissionMode,
   RuntimeMessage,
   UrlRule,
 } from '../shared/types';
@@ -115,6 +116,11 @@ const IDE_OPTIONS: Array<{ label: string; value: IdeScheme }> = [
   { label: 'Cursor', value: 'cursor' },
   { label: 'VS Code', value: 'vscode' },
   { label: 'Zed', value: 'zed' },
+];
+
+const REVIEW_MODE_OPTIONS: ReadonlyArray<{ label: string; value: ReviewSubmissionMode }> = [
+  { label: 'Review batch', value: 'batch' },
+  { label: 'Post immediately', value: 'instant' },
 ];
 
 const KEYBOARD_SHORTCUTS = [
@@ -1454,6 +1460,48 @@ export function Options(): React.ReactElement {
               </div>
 
               <div className="settings-group">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Submission mode</div>
+                    <div className="settings-row-desc">
+                      Stage comments locally and submit your review as a batch (default), or post
+                      each comment immediately.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
+                    <div className="segmented" role="group" aria-label="Submission mode">
+                      {REVIEW_MODE_OPTIONS.map((opt) => {
+                        const isActive = settings.reviewMode === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            className={isActive ? 'active' : ''}
+                            aria-pressed={isActive}
+                            onClick={() =>
+                              void persistPartial(
+                                { reviewMode: opt.value },
+                                'Submission mode updated'
+                              )
+                            }
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="options-review-mode-pill"
+                                className="segmented-pill"
+                                style={{ borderRadius: 6 }}
+                                transition={PILL_SPRING}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="segmented-label">{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
                 <div className="settings-row">
                   <div className="settings-row-info">
                     <div className="settings-row-title">Polling interval</div>

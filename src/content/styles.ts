@@ -451,6 +451,37 @@ export const PINPR_STYLES = /* css */ `
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2.5px rgba(16, 185, 129, 0.36);
 }
 
+.pinpr-pin-pending {
+  border: 1.5px dashed var(--pinpr-amber);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.52), 0 0 0 1.5px rgba(245, 158, 11, 0.32);
+}
+
+.pinpr-pin-pending.pinpr-pin-marker--active {
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2.5px rgba(245, 158, 11, 0.45);
+}
+
+.pinpr-pin-pending .pinpr-pin-pulse {
+  border-color: var(--pinpr-amber);
+  border-style: dashed;
+}
+
+.calque-pin-pending-badge {
+  position: absolute;
+  bottom: -4px;
+  right: -4px;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--pinpr-amber);
+  border: 1.5px solid var(--bg-card);
+  color: #141007;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
 .calque-pin-draw-dot {
   position: absolute;
   bottom: -4px;
@@ -622,6 +653,19 @@ export const PINPR_STYLES = /* css */ `
   border-color: var(--pinpr-emerald);
   background: rgba(16, 185, 129, 0.11);
   box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.2);
+}
+
+.pinpr-region-box--pending {
+  border-style: dashed;
+  border-color: rgba(245, 158, 11, 0.85);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.pinpr-region-box--pending.pinpr-region-box--active {
+  border-style: dashed;
+  border-color: var(--pinpr-amber);
+  background: rgba(245, 158, 11, 0.15);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
 }
 
 .pinpr-drag-marquee {
@@ -3583,6 +3627,546 @@ export const PINPR_STYLES = /* css */ `
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+/* ==================== Pending Review Batch Mode UI ==================== */
+
+.calque-pending-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px dashed rgba(245, 158, 11, 0.55);
+  color: #fcd34d;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.calque-pending-badge--sm {
+  padding: 1px 6px;
+  font-size: 10px;
+}
+
+.calque-popover-actions-split {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.calque-btn-ghost-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-btn-ghost-send:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-btn-ghost-send:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+}
+
+.calque-pending-hint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.22);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.calque-pending-hint-link {
+  color: #fcd34d;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-pending-hint-link:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-pending-hint-link:hover {
+    color: #fef3c7;
+    text-decoration: underline;
+  }
+}
+
+/* Toolbar Review Batch Trigger Button */
+
+.calque-review-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.42);
+  box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.12);
+  color: #fde68a;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-review-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.calque-review-btn--open {
+  background: rgba(245, 158, 11, 0.26);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fef3c7;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-review-btn:hover {
+    background: rgba(245, 158, 11, 0.25);
+    border-color: rgba(245, 158, 11, 0.62);
+    color: #fef3c7;
+  }
+}
+
+.calque-review-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--pinpr-amber);
+  color: #141007;
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+/* Floating Submit Review Sheet */
+
+.calque-review-sheet-anchor {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 16;
+}
+
+.calque-review-sheet-anchor--below {
+  top: calc(100% + 10px);
+  bottom: auto;
+}
+
+.calque-review-sheet {
+  pointer-events: auto;
+  width: 360px;
+  max-width: calc(100vw - 24px);
+  border-radius: 12px;
+  background: #111111;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: var(--pinpr-shadow-card);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.calque-review-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.calque-review-sheet-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.calque-review-sheet-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+
+.calque-review-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.36);
+  color: #fcd34d;
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.calque-review-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.calque-review-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-review-item:hover {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: var(--border-subtle);
+  }
+}
+
+.calque-review-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.calque-review-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.calque-cat-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.calque-cat-dot--design {
+  background: var(--pinpr-purple);
+}
+
+.calque-cat-dot--motion {
+  background: var(--pinpr-amber);
+}
+
+.calque-cat-dot--copy {
+  background: var(--pinpr-sky);
+}
+
+.calque-cat-dot--bug {
+  background: var(--pinpr-red);
+}
+
+.calque-cat-dot--question {
+  background: #d4d4d8;
+}
+
+.calque-review-route {
+  display: inline-flex;
+  align-items: center;
+  max-width: 150px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--pinpr-font-mono);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calque-review-shape-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.calque-review-snippet {
+  font-size: 12px;
+  line-height: 1.38;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calque-review-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+  opacity: 0.45;
+  transition: opacity 140ms var(--ease-out);
+}
+
+.calque-review-item:focus-within .calque-review-row-actions {
+  opacity: 1;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-review-item:hover .calque-review-row-actions {
+    opacity: 1;
+  }
+}
+
+.calque-review-row-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-review-row-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-review-row-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text-primary);
+  }
+
+  .calque-review-row-btn--danger:hover:not(:disabled) {
+    background: var(--pinpr-red-soft);
+    color: #fca5a5;
+  }
+}
+
+.calque-review-summary-wrap {
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.calque-review-textarea {
+  width: 100%;
+  min-height: 48px;
+  max-height: 108px;
+  resize: vertical;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.42;
+  outline: none;
+  user-select: text;
+  transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
+}
+
+.calque-review-textarea:focus {
+  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.08);
+}
+
+.calque-review-textarea::placeholder {
+  color: var(--text-muted);
+}
+
+.calque-review-sheet-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.calque-review-discard-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 7px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-review-discard-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.calque-review-discard-btn--confirm {
+  background: var(--pinpr-red-soft);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-review-discard-btn:hover:not(:disabled) {
+    background: var(--pinpr-red-soft);
+    color: #fca5a5;
+  }
+
+  .calque-review-discard-btn--confirm:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.3);
+    color: #ffffff;
+  }
+}
+
+.calque-submit-review-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background: #f5f5f5;
+  color: #0a0a0a;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  transition: background-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-submit-review-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-submit-review-btn:hover:not(:disabled) {
+    background: #ffffff;
+  }
+}
+
+/* Inbox Drawer Pending Batch Extensions */
+
+.pinpr-drawer-tabs--5 {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.pinpr-drawer-tabs--5 .pinpr-drawer-tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 10px;
+}
+
+.calque-pending-tab-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--pinpr-amber);
+  flex-shrink: 0;
+  margin-right: 3px;
+  vertical-align: middle;
+}
+
+.calque-drawer-pending-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.calque-drawer-pending-bar-text {
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: #fde68a;
+  min-width: 0;
+}
+
+.pinpr-drawer-item--pending {
+  border-style: dashed;
+  border-color: rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.045);
+}
+
+.pinpr-drawer-status-dot--pending {
+  background: var(--pinpr-amber);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
+}
+
+.calque-drawer-pending-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
 }
 
 /* ==================== Error Boundary Fallback ==================== */

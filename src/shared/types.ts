@@ -4,6 +4,8 @@ export type PinCategory = 'design' | 'motion' | 'copy' | 'bug' | 'question';
 
 export type IdeScheme = 'cursor' | 'vscode' | 'zed';
 
+export type ReviewSubmissionMode = 'batch' | 'instant';
+
 export interface PrRef {
   owner: string;
   repo: string;
@@ -269,6 +271,8 @@ export interface PinThread {
   motionClip?: MotionClip;
   /** Optional linked Linear issue created when moving a pin out of scope. */
   linearIssue?: LinearIssueLink;
+  /** True when staged locally in a pending review batch (not yet published to GitHub). */
+  isPending?: boolean;
 }
 
 export interface GithubUser {
@@ -313,6 +317,8 @@ export interface ExtensionSettings {
   demoPersona: 'Designer' | 'Developer';
   /** Whether the floating toolbar is shown automatically on matched pages. */
   autoActivate: boolean;
+  /** Default pin/drawing submission behavior: 'batch' (Pending review, default) or 'instant' (post directly). */
+  reviewMode: ReviewSubmissionMode;
 }
 
 export type PrFileStatus = 'added' | 'modified' | 'removed' | 'renamed' | 'copied' | 'changed';
@@ -382,6 +388,14 @@ export interface SyncState {
   matchSource?: 'rule' | 'manual' | 'demo' | 'none';
 }
 
+export interface SubmitReviewBatchResult {
+  state: SyncState;
+  pendingPins: PinThread[];
+  submittedIds: string[];
+  failed: Array<{ pinId: string; error: string }>;
+  summaryPosted?: boolean;
+}
+
 export type RuntimeMessage =
   | { type: 'GET_SETTINGS' }
   | { type: 'SAVE_SETTINGS'; settings: Partial<ExtensionSettings> }
@@ -414,7 +428,13 @@ export type RuntimeMessage =
       actor: string;
     }
   | { type: 'DELETE_PIN'; pr: PrRef; pinId: string; githubCommentId?: number }
+  | { type: 'GET_PENDING_PINS'; pr: PrRef }
+  | { type: 'SAVE_PENDING_PIN'; pr: PrRef; pin: PinThread }
+  | { type: 'DELETE_PENDING_PIN'; pr: PrRef; pinId: string }
+  | { type: 'CLEAR_PENDING_PINS'; pr: PrRef }
+  | { type: 'SUBMIT_REVIEW_BATCH'; pr: PrRef; pinIds?: string[]; summaryNote?: string }
   | { type: 'BROADCAST_PINS_UPDATED'; pr: PrRef; pins: PinThread[]; lastSyncedAt: string }
+  | { type: 'BROADCAST_PENDING_UPDATED'; pr: PrRef; pendingPins: PinThread[] }
   | { type: 'OPEN_OPTIONS' }
   | { type: 'TOGGLE_OVERLAY' };
 
@@ -458,4 +478,5 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   pollIntervalMs: 8000,
   demoPersona: 'Designer',
   autoActivate: true,
+  reviewMode: 'batch',
 };

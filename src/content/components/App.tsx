@@ -36,7 +36,9 @@ import {
   type PinThread,
   type PrImpactSummary,
   type PrRef,
+  type ReviewSubmissionMode,
   type RuntimeMessage,
+  type SubmitReviewBatchResult,
   type SyncState,
 } from '../../shared/types';
 import { buildDemoPrImpact } from '../../shared/diff-analyzer';
@@ -138,11 +140,29 @@ interface FiberCacheEntry {
   debugSource?: DebugSourceInfo;
 }
 
-interface BroadcastSyncPayload {
-  type: 'PINS_UPDATED';
-  prKey: string;
-  pins: PinThread[];
-  lastSyncedAt: string;
+type BroadcastSyncPayload =
+  | {
+      type: 'PINS_UPDATED';
+      prKey: string;
+      pins: PinThread[];
+      lastSyncedAt: string;
+    }
+  | {
+      type: 'PENDING_UPDATED';
+      prKey: string;
+      pendingPins: PinThread[];
+    };
+
+const STANDALONE_PENDING_PREFIX = 'calque:standalone-pending:';
+const standalonePendingMemory = new Map<string, PinThread[]>();
+
+function markAsPending(list: PinThread[]): PinThread[] {
+  return list.map((p) => ({ ...p, isPending: true }));
+}
+
+function stripPendingFlag(pin: PinThread): PinThread {
+  const { isPending: _ignored, ...rest } = pin;
+  return rest;
 }
 
 function isStandaloneRuntime(propStandalone?: boolean): boolean {
@@ -153,6 +173,33 @@ function isStandaloneRuntime(propStandalone?: boolean): boolean {
 
 function prKey(pr: PrRef): string {
   return `${pr.isDemo ? 'demo:' : ''}${pr.owner}/${pr.repo}#${pr.prNumber}`;
+}
+
+function readStandalonePendingPins(targetPr: PrRef): PinThread[] {
+  const key = `${STANDALONE_PENDING_PREFIX}${prKey(targetPr)}`;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return markAsPending(parsed as PinThread[]);
+      }
+    }
+  } catch {
+    // Ignore restricted/sandboxed localStorage errors
+  }
+  return markAsPending(standalonePendingMemory.get(key) ?? []);
+}
+
+function writeStandalonePendingPins(targetPr: PrRef, next: PinThread[]): void {
+  const key = `${STANDALONE_PENDING_PREFIX}${prKey(targetPr)}`;
+  const normalized = markAsPending(next);
+  standalonePendingMemory.set(key, normalized);
+  try {
+    window.localStorage.setItem(key, JSON.stringify(normalized));
+  } catch {
+    // Ignore quota or sandboxed localStorage errors
+  }
 }
 
 function generateId(): string {
@@ -301,7 +348,7 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
-async function sendRuntimeMessage<T extends Record<string, unknown>>(
+async function sendRuntimeMessage<T extends object>(
   msg: RuntimeMessage
 ): Promise<({ ok: true } & T) | { ok: false; error: string; status?: number }> {
   return new Promise((resolve) => {
@@ -643,6 +690,11 @@ const AppInner: React.FC<AppProps> = ({
     initialPr ?? (standalone ? DEFAULT_DEMO_PR : null)
   );
   const [pins, setPins] = useState<PinThread[]>([]);
+  const [pendingPins, setPendingPins] = useState<PinThread[]>([]);
+  const pendingPinsRef = useRef<PinThread[]>([]);
+  pendingPinsRef.current = pendingPins;
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false);
   const prevPinsRef = useRef<PinThread[] | null>(null);
   const initializedPrKeyRef = useRef<string | null>(null);
 
@@ -1046,11 +1098,14 @@ const AppInner: React.FC<AppProps> = ({
 
     const onMessage = (event: MessageEvent<BroadcastSyncPayload>) => {
       const data = event.data;
-      if (!data || data.type !== 'PINS_UPDATED' || !pr) return;
-      if (data.prKey !== prKey(pr)) return;
-      applyRemotePins(pr, data.pins);
-      setLastSyncedAt(data.lastSyncedAt);
-      setSyncStatus('synced');
+      if (!data || !pr || data.prKey !== prKey(pr)) return;
+      if (data.type === 'PINS_UPDATED') {
+        applyRemotePins(pr, data.pins);
+        setLastSyncedAt(data.lastSyncedAt);
+        setSyncStatus('synced');
+      } else if (data.type === 'PENDING_UPDATED') {
+        setPendingPins(markAsPending(data.pendingPins));
+      }
     };
 
     channel.addEventListener('message', onMessage);
@@ -1068,6 +1123,18 @@ const AppInner: React.FC<AppProps> = ({
         prKey: prKey(targetPr),
         pins: nextPins,
         lastSyncedAt: syncedAt,
+      } satisfies BroadcastSyncPayload);
+    } catch {
+      // Ignore closed channel
+    }
+  }, []);
+
+  const broadcastDemoPending = useCallback((targetPr: PrRef, nextPending: PinThread[]) => {
+    try {
+      broadcastRef.current?.postMessage({
+        type: 'PENDING_UPDATED',
+        prKey: prKey(targetPr),
+        pendingPins: markAsPending(nextPending),
       } satisfies BroadcastSyncPayload);
     } catch {
       // Ignore closed channel
@@ -1177,6 +1244,41 @@ const AppInner: React.FC<AppProps> = ({
     };
   }, [pr, standalone, settings.pollIntervalMs, syncNow]);
 
+  // Load pending review drafts whenever the active PR changes
+  useEffect(() => {
+    setReviewPopoverOpen(false);
+    if (!pr) {
+      setPendingPins([]);
+      return;
+    }
+
+    if (standalone || pr.isDemo) {
+      setPendingPins(readStandalonePendingPins(pr));
+      return;
+    }
+
+    let cancelled = false;
+    void sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+      type: 'GET_PENDING_PINS',
+      pr,
+    }).then((res) => {
+      if (!cancelled && res.ok) {
+        setPendingPins(markAsPending(res.pendingPins));
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pr, standalone]);
+
+  // Auto-close the Submit Review sheet if all drafts are cleared/submitted
+  useEffect(() => {
+    if (pendingPins.length === 0) {
+      setReviewPopoverOpen(false);
+    }
+  }, [pendingPins.length]);
+
   // Listen for Chrome extension background broadcasts & manual PR updates
   useEffect(() => {
     if (standalone || typeof chrome === 'undefined' || !chrome.runtime?.onMessage) return;
@@ -1187,6 +1289,12 @@ const AppInner: React.FC<AppProps> = ({
         applyRemotePins(pr, message.pins);
         setLastSyncedAt(message.lastSyncedAt);
         setSyncStatus('synced');
+      } else if (
+        message.type === 'BROADCAST_PENDING_UPDATED' &&
+        pr &&
+        prKey(message.pr) === prKey(pr)
+      ) {
+        setPendingPins(markAsPending(message.pendingPins));
       } else if (message.type === 'SET_MANUAL_PR' && message.origin === window.location.origin) {
         setPr(message.pr);
         setMatchSource(message.pr ? 'manual' : 'none');
@@ -1219,10 +1327,13 @@ const AppInner: React.FC<AppProps> = ({
     };
   }, []);
 
+  // Merge published pins and local pending review drafts for unified DOM resolution & rendering
+  const allVisiblePins = useMemo(() => [...pins, ...pendingPins], [pins, pendingPins]);
+
   // rAF-throttled geometry projection on scroll/resize + debounced structural MutationObserver
   // Disconnected completely when there are no pins (and no active draft drawing) or pins are hidden.
   const shouldTrackPins =
-    (pins.length > 0 && pinsVisible) || Boolean(draftPin?.anchor.drawing);
+    (allVisiblePins.length > 0 && pinsVisible) || Boolean(draftPin?.anchor.drawing);
   useEffect(() => {
     if (!shouldTrackPins) return;
 
@@ -1282,7 +1393,7 @@ const AppInner: React.FC<AppProps> = ({
     const prevSig = fullResolveSigRef.current;
     const needsFullResolve =
       !prevSig ||
-      prevSig.pins !== pins ||
+      prevSig.pins !== allVisiblePins ||
       prevSig.route !== currentRoute ||
       prevSig.tick !== resolveTick ||
       (pinsVisible && !prevSig.visible);
@@ -1291,7 +1402,7 @@ const AppInner: React.FC<AppProps> = ({
 
     if (needsFullResolve) {
       fullResolveSigRef.current = {
-        pins,
+        pins: allVisiblePins,
         route: currentRoute,
         tick: resolveTick,
         visible: pinsVisible,
@@ -1300,7 +1411,7 @@ const AppInner: React.FC<AppProps> = ({
         string,
         { el: HTMLElement; status: 'exact' | 'fuzzy'; score: number }
       >();
-      const items: ResolvedPinItem[] = pins.map((pin, idx) => {
+      const items: ResolvedPinItem[] = allVisiblePins.map((pin, idx) => {
         const resolved = resolveElementAnchor(pin.anchor, currentRoute);
         if (resolved.element && resolved.status !== 'detached') {
           nextCache.set(pin.id, {
@@ -1317,7 +1428,7 @@ const AppInner: React.FC<AppProps> = ({
     }
 
     const cache = resolvedElementCacheRef.current;
-    const items: ResolvedPinItem[] = pins.map((pin, idx) => {
+    const items: ResolvedPinItem[] = allVisiblePins.map((pin, idx) => {
       const cached = cache.get(pin.id);
       let resolved: ResolvedAnchor;
       if (cached && cached.el.isConnected) {
@@ -1330,7 +1441,7 @@ const AppInner: React.FC<AppProps> = ({
       return { pin, resolved, index: idx + 1 };
     });
     return { resolvedPins: items, resolvedMap: map };
-  }, [pins, currentRoute, resolveTick, layoutTick, pinsVisible]);
+  }, [allVisiblePins, currentRoute, resolveTick, layoutTick, pinsVisible]);
 
   const { openPinsCount, fixedPinsCount } = useMemo(() => {
     let open = 0;
@@ -1347,7 +1458,7 @@ const AppInner: React.FC<AppProps> = ({
     if (mode === 'pin' && pinHoverTarget) return pinHoverTarget;
     if (hoveredPinId) {
       const res = resolvedMap.get(hoveredPinId);
-      const pin = pins.find((p) => p.id === hoveredPinId);
+      const pin = allVisiblePins.find((p) => p.id === hoveredPinId);
       // Region & drawing pins highlight their own region box / SVG shape on hover
       if (res?.rect && pin && !res.regionRect && !res.drawingGeometry) {
         return {
@@ -1359,7 +1470,7 @@ const AppInner: React.FC<AppProps> = ({
       }
     }
     return null;
-  }, [mode, pinHoverTarget, hoveredPinId, resolvedMap, pins]);
+  }, [mode, pinHoverTarget, hoveredPinId, resolvedMap, allVisiblePins]);
 
   // Project live geometry for an open draft drawing (re-projects on scroll/resize & reflects live color/stroke edits)
   const activeDraftDrawing = useMemo<ProjectedDrawing | null>(() => {
@@ -1429,6 +1540,7 @@ const AppInner: React.FC<AppProps> = ({
       }
       setActivePinId(null);
       setPrConfigOpen(false);
+      setReviewPopoverOpen(false);
       setPinHoverTarget(null);
       setDragSelectionRect(null);
       setLiveDrawing(null);
@@ -1547,6 +1659,7 @@ const AppInner: React.FC<AppProps> = ({
         setDragSelectionRect(null);
         setActivePinId(null);
         setPrConfigOpen(false);
+        setReviewPopoverOpen(false);
         setMode('idle');
         draftIdRef.current += 1;
         setDraftPin({
@@ -2169,6 +2282,7 @@ const AppInner: React.FC<AppProps> = ({
 
       setActivePinId(null);
       setPrConfigOpen(false);
+      setReviewPopoverOpen(false);
       setMode('idle');
       setDraftPin({
         id: createdDraftId,
@@ -2333,6 +2447,11 @@ const AppInner: React.FC<AppProps> = ({
         setActivePinId(null);
         return;
       }
+      if (reviewPopoverOpen) {
+        e.preventDefault();
+        setReviewPopoverOpen(false);
+        return;
+      }
       if (prConfigOpen) {
         e.preventDefault();
         setPrConfigOpen(false);
@@ -2410,10 +2529,10 @@ const AppInner: React.FC<AppProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, []);
 
-  // ==================== Pin CRUD handlers ====================
+  // ==================== Pin CRUD & Pending Review Batch handlers ====================
 
   const handleCreatePin = useCallback(
-    async (payload: CreatePinPayload) => {
+    async (payload: CreatePinPayload, delivery: ReviewSubmissionMode = 'batch') => {
       if (!draftPin) return;
       const targetPr = pr ?? DEFAULT_DEMO_PR;
       if (!pr) {
@@ -2438,9 +2557,69 @@ const AppInner: React.FC<AppProps> = ({
         ...(payload.motionClip ? { motionClip: payload.motionClip } : {}),
       };
 
-      // Optimistic update
       setDraftPin(null);
       setPendingMotionClip(null);
+
+      // Pending Review Batch Mode: stage locally with zero GitHub API calls
+      if (delivery === 'batch') {
+        const stagedPin: PinThread = { ...newPin, isPending: true };
+        const optimisticCount = pendingPinsRef.current.length + 1;
+        setPendingPins((prev) => [...prev, stagedPin]);
+
+        if (standalone || targetPr.isDemo) {
+          const current = readStandalonePendingPins(targetPr);
+          const nextPending = [...current, stagedPin];
+          writeStandalonePendingPins(targetPr, nextPending);
+          setPendingPins(nextPending);
+          broadcastDemoPending(targetPr, nextPending);
+          pushSonner({
+            title: `Added to review (${nextPending.length} pending)`,
+            tone: 'accent',
+            actionLabel: 'Review',
+            onAction: () => {
+              setActivePinId(null);
+              setPrConfigOpen(false);
+              setMode((m) => (m === 'draw' ? 'idle' : m));
+              setReviewPopoverOpen(true);
+            },
+            ttlMs: 3600,
+          });
+          return;
+        }
+
+        const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+          type: 'SAVE_PENDING_PIN',
+          pr: targetPr,
+          pin: stagedPin,
+        });
+
+        if (res.ok) {
+          const syncedPending = markAsPending(res.pendingPins);
+          setPendingPins(syncedPending);
+          pushSonner({
+            title: `Added to review (${syncedPending.length} pending)`,
+            tone: 'accent',
+            actionLabel: 'Review',
+            onAction: () => {
+              setActivePinId(null);
+              setPrConfigOpen(false);
+              setMode((m) => (m === 'draw' ? 'idle' : m));
+              setReviewPopoverOpen(true);
+            },
+            ttlMs: 3600,
+          });
+        } else {
+          setPendingPins((prev) => prev.filter((p) => p.id !== stagedPin.id));
+          pushToast(
+            `Failed to save draft (${optimisticCount}): ${res.error}`,
+            'error',
+            4500
+          );
+        }
+        return;
+      }
+
+      // Instant publish flow
       setPins((prev) => {
         const next = [...prev, newPin];
         prevPinsRef.current = next;
@@ -2492,7 +2671,304 @@ const AppInner: React.FC<AppProps> = ({
         pushToast(`Failed to post pin: ${res.error}`, 'error', 4500);
       }
     },
-    [draftPin, pr, currentAuthor, currentAuthorAvatar, standalone, broadcastDemoPins, pushToast]
+    [
+      draftPin,
+      pr,
+      currentAuthor,
+      currentAuthorAvatar,
+      standalone,
+      broadcastDemoPins,
+      broadcastDemoPending,
+      pushSonner,
+      pushToast,
+    ]
+  );
+
+  const handleUpdatePendingPin = useCallback(
+    async (updatedPin: PinThread) => {
+      const targetPr = pr ?? updatedPin.pr;
+      const normalized: PinThread = {
+        ...updatedPin,
+        isPending: true,
+        updatedAt: new Date().toISOString(),
+      };
+
+      setPendingPins((prev) => prev.map((p) => (p.id === normalized.id ? normalized : p)));
+
+      if (standalone || targetPr.isDemo) {
+        const current = readStandalonePendingPins(targetPr);
+        const nextPending = current.some((p) => p.id === normalized.id)
+          ? current.map((p) => (p.id === normalized.id ? normalized : p))
+          : [...current, normalized];
+        writeStandalonePendingPins(targetPr, nextPending);
+        setPendingPins(nextPending);
+        broadcastDemoPending(targetPr, nextPending);
+        return;
+      }
+
+      const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+        type: 'SAVE_PENDING_PIN',
+        pr: targetPr,
+        pin: normalized,
+      });
+
+      if (res.ok) {
+        setPendingPins(markAsPending(res.pendingPins));
+      } else {
+        pushToast(`Failed to update draft: ${res.error}`, 'error', 4000);
+      }
+    },
+    [pr, standalone, broadcastDemoPending, pushToast]
+  );
+
+  const handleDiscardPendingPin = useCallback(
+    async (pinId: string) => {
+      const targetPr =
+        pr ?? pendingPinsRef.current.find((p) => p.id === pinId)?.pr ?? DEFAULT_DEMO_PR;
+
+      setActivePinId((prev) => (prev === pinId ? null : prev));
+      setPendingPins((prev) => prev.filter((p) => p.id !== pinId));
+
+      if (standalone || targetPr.isDemo) {
+        const current = readStandalonePendingPins(targetPr);
+        const nextPending = current.filter((p) => p.id !== pinId);
+        writeStandalonePendingPins(targetPr, nextPending);
+        setPendingPins(nextPending);
+        broadcastDemoPending(targetPr, nextPending);
+        pushToast('Draft discarded', 'info', 2400);
+        return;
+      }
+
+      const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+        type: 'DELETE_PENDING_PIN',
+        pr: targetPr,
+        pinId,
+      });
+
+      if (res.ok) {
+        setPendingPins(markAsPending(res.pendingPins));
+        pushToast('Draft discarded', 'info', 2400);
+      } else {
+        pushToast(`Failed to discard draft: ${res.error}`, 'error', 4000);
+      }
+    },
+    [pr, standalone, broadcastDemoPending, pushToast]
+  );
+
+  const handleDiscardAllPending = useCallback(async () => {
+    const targetPr = pr ?? pendingPinsRef.current[0]?.pr;
+    if (!targetPr) return;
+
+    const pendingIds = new Set(pendingPinsRef.current.map((p) => p.id));
+    setActivePinId((prev) => (prev && pendingIds.has(prev) ? null : prev));
+    setReviewPopoverOpen(false);
+    setPendingPins([]);
+
+    if (standalone || targetPr.isDemo) {
+      writeStandalonePendingPins(targetPr, []);
+      broadcastDemoPending(targetPr, []);
+      pushToast('Discarded all pending drafts', 'info', 2600);
+      return;
+    }
+
+    const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+      type: 'CLEAR_PENDING_PINS',
+      pr: targetPr,
+    });
+
+    if (res.ok) {
+      setPendingPins(markAsPending(res.pendingPins));
+      pushToast('Discarded all pending drafts', 'info', 2600);
+    } else {
+      pushToast(`Failed to clear drafts: ${res.error}`, 'error', 4000);
+    }
+  }, [pr, standalone, broadcastDemoPending, pushToast]);
+
+  const handlePostSinglePending = useCallback(
+    async (pin: PinThread) => {
+      if (submittingReview) return;
+      const targetPr = pr ?? pin.pr;
+      setSubmittingReview(true);
+
+      try {
+        if (standalone || targetPr.isDemo) {
+          const now = new Date().toISOString();
+          const publishedPin: PinThread = { ...stripPendingFlag(pin), updatedAt: now };
+          const currentPublished = await getDemoPins(targetPr);
+          const nextPublished = [...currentPublished, publishedPin];
+          await saveDemoPins(targetPr, nextPublished);
+          prevPinsRef.current = nextPublished;
+          initializedPrKeyRef.current = prKey(targetPr);
+          setPins(nextPublished);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPublished, now);
+
+          const nextPending = readStandalonePendingPins(targetPr).filter((p) => p.id !== pin.id);
+          writeStandalonePendingPins(targetPr, nextPending);
+          setPendingPins(nextPending);
+          broadcastDemoPending(targetPr, nextPending);
+
+          pushToast('Posted comment to PR', 'success');
+          if (settingsRef.current.soundNotifications) {
+            playPinNotificationSound('new-pin');
+          }
+          return;
+        }
+
+        setSyncStatus('syncing');
+        const res = await sendRuntimeMessage<SubmitReviewBatchResult>({
+          type: 'SUBMIT_REVIEW_BATCH',
+          pr: targetPr,
+          pinIds: [pin.id],
+        });
+
+        if (res.ok) {
+          prevPinsRef.current = res.state.pins;
+          initializedPrKeyRef.current = prKey(targetPr);
+          setPins(res.state.pins);
+          setLastSyncedAt(res.state.lastSyncedAt);
+          setSyncStatus(res.state.status);
+          setPendingPins(markAsPending(res.pendingPins));
+
+          if (res.failed.length > 0) {
+            pushToast(
+              `Failed to post comment: ${res.failed[0]?.error ?? 'Unknown error'}`,
+              'error',
+              4500
+            );
+          } else {
+            pushToast('Posted comment to PR', 'success');
+            if (settingsRef.current.soundNotifications) {
+              playPinNotificationSound('new-pin');
+            }
+          }
+        } else {
+          setSyncStatus('error');
+          setSyncError(res.error);
+          pushToast(`Failed to post comment: ${res.error}`, 'error', 4500);
+        }
+      } finally {
+        setSubmittingReview(false);
+      }
+    },
+    [
+      pr,
+      submittingReview,
+      standalone,
+      broadcastDemoPins,
+      broadcastDemoPending,
+      pushToast,
+    ]
+  );
+
+  const handleSubmitReviewBatch = useCallback(
+    async (summaryNote: string) => {
+      const staged = pendingPinsRef.current;
+      const targetPr = pr ?? staged[0]?.pr;
+      if (!targetPr || staged.length === 0 || submittingReview) return;
+
+      const trimmedNote = summaryNote.trim();
+      setSubmittingReview(true);
+
+      try {
+        if (standalone || targetPr.isDemo) {
+          const now = new Date().toISOString();
+          const publishedBatch = staged.map((p) => ({ ...stripPendingFlag(p), updatedAt: now }));
+          const currentPublished = await getDemoPins(targetPr);
+          const nextPublished = [...currentPublished, ...publishedBatch];
+          await saveDemoPins(targetPr, nextPublished);
+          prevPinsRef.current = nextPublished;
+          initializedPrKeyRef.current = prKey(targetPr);
+          setPins(nextPublished);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPublished, now);
+
+          writeStandalonePendingPins(targetPr, []);
+          setPendingPins([]);
+          broadcastDemoPending(targetPr, []);
+          setReviewPopoverOpen(false);
+
+          const count = publishedBatch.length;
+          pushSonner({
+            title: `Submitted ${count} review ${count === 1 ? 'comment' : 'comments'}`,
+            ...(trimmedNote ? { description: trimmedNote.slice(0, 100) } : {}),
+            tone: 'success',
+            ttlMs: 4200,
+          });
+          if (settingsRef.current.soundNotifications) {
+            playPinNotificationSound('resolved');
+          }
+          return;
+        }
+
+        setSyncStatus('syncing');
+        const res = await sendRuntimeMessage<SubmitReviewBatchResult>({
+          type: 'SUBMIT_REVIEW_BATCH',
+          pr: targetPr,
+          ...(trimmedNote ? { summaryNote: trimmedNote } : {}),
+        });
+
+        if (res.ok) {
+          prevPinsRef.current = res.state.pins;
+          initializedPrKeyRef.current = prKey(targetPr);
+          setPins(res.state.pins);
+          setLastSyncedAt(res.state.lastSyncedAt);
+          setSyncStatus(res.state.status);
+          setPendingPins(markAsPending(res.pendingPins));
+
+          const submittedCount = res.submittedIds.length;
+          const failedCount = res.failed.length;
+
+          if (failedCount === 0) {
+            setReviewPopoverOpen(false);
+            pushSonner({
+              title: `Submitted ${submittedCount} review ${
+                submittedCount === 1 ? 'comment' : 'comments'
+              }`,
+              ...(res.summaryPosted ? { description: 'Review summary posted to PR.' } : {}),
+              tone: 'success',
+              ttlMs: 4200,
+            });
+            if (settingsRef.current.soundNotifications) {
+              playPinNotificationSound('resolved');
+            }
+          } else if (submittedCount > 0) {
+            pushSonner({
+              title: `Submitted ${submittedCount} ${
+                submittedCount === 1 ? 'comment' : 'comments'
+              } — ${failedCount} failed and stayed in drafts`,
+              description: res.failed[0]?.error,
+              tone: 'accent',
+              ttlMs: 6000,
+            });
+          } else {
+            pushSonner({
+              title: 'Failed to submit review',
+              description: res.failed[0]?.error ?? 'All comments stayed in drafts.',
+              tone: 'error',
+              ttlMs: 5500,
+            });
+          }
+        } else {
+          setSyncStatus('error');
+          setSyncError(res.error);
+          pushToast(`Failed to submit review: ${res.error}`, 'error', 5000);
+        }
+      } finally {
+        setSubmittingReview(false);
+      }
+    },
+    [
+      pr,
+      submittingReview,
+      standalone,
+      broadcastDemoPins,
+      broadcastDemoPending,
+      pushSonner,
+      pushToast,
+    ]
   );
 
   const handleReplyPin = useCallback(
@@ -3054,7 +3530,7 @@ const AppInner: React.FC<AppProps> = ({
       return;
     }
 
-    const targetPin = pins.find((p) => p.id === hashPinId);
+    const targetPin = allVisiblePins.find((p) => p.id === hashPinId);
     if (!targetPin) {
       return;
     }
@@ -3097,7 +3573,7 @@ const AppInner: React.FC<AppProps> = ({
     }, targetRoute !== currentRoute ? 180 : 30);
 
     return () => window.clearTimeout(timerId);
-  }, [pins, hashTick, currentRoute, handleReplaySteps]);
+  }, [allVisiblePins, hashTick, currentRoute, handleReplaySteps]);
 
   // ==================== AI Prompt Export ====================
 
@@ -3239,8 +3715,8 @@ const AppInner: React.FC<AppProps> = ({
   // ==================== Active Pin Popover Coordinates ====================
 
   const activePin = useMemo(
-    () => (activePinId ? pins.find((p) => p.id === activePinId) ?? null : null),
-    [activePinId, pins]
+    () => (activePinId ? allVisiblePins.find((p) => p.id === activePinId) ?? null : null),
+    [activePinId, allVisiblePins]
   );
 
   const activePinResolved = activePin ? resolvedMap.get(activePin.id) : undefined;
@@ -3264,11 +3740,64 @@ const AppInner: React.FC<AppProps> = ({
   // Stable callbacks for React.memo children
   const handleSelectPinById = useCallback(
     (id: string) => {
-      const target = pins.find((p) => p.id === id);
+      const target = allVisiblePins.find((p) => p.id === id);
       if (target) handleSelectPin(target);
     },
-    [pins, handleSelectPin]
+    [allVisiblePins, handleSelectPin]
   );
+
+  const handleSelectPendingPin = useCallback(
+    (pin: PinThread) => {
+      setReviewPopoverOpen(false);
+      const targetRoute = normalizeRoute(pin.anchor.route || pin.context.route || '/');
+      if (targetRoute !== currentRoute) {
+        handleNavigateAndSelect(pin);
+        return;
+      }
+      handleSelectPin(pin);
+    },
+    [currentRoute, handleNavigateAndSelect, handleSelectPin]
+  );
+
+  const handleToggleReviewPopover = useCallback(() => {
+    setReviewPopoverOpen((open) => {
+      const next = !open;
+      if (next) {
+        setPrConfigOpen(false);
+        setMode((m) => (m === 'draw' ? 'idle' : m));
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSubmitReviewClick = useCallback(
+    (summaryNote: string) => {
+      void handleSubmitReviewBatch(summaryNote);
+    },
+    [handleSubmitReviewBatch]
+  );
+
+  const handleSubmitAllFromInbox = useCallback(() => {
+    void handleSubmitReviewBatch('');
+  }, [handleSubmitReviewBatch]);
+
+  const handlePostSinglePendingClick = useCallback(
+    (pin: PinThread) => {
+      void handlePostSinglePending(pin);
+    },
+    [handlePostSinglePending]
+  );
+
+  const handleDiscardPendingClick = useCallback(
+    (pinId: string) => {
+      void handleDiscardPendingPin(pinId);
+    },
+    [handleDiscardPendingPin]
+  );
+
+  const handleDiscardAllPendingClick = useCallback(() => {
+    void handleDiscardAllPending();
+  }, [handleDiscardAllPending]);
 
   const handleUnfreeze = useCallback(() => {
     freezeRef.current?.disable();
@@ -3300,7 +3829,13 @@ const AppInner: React.FC<AppProps> = ({
   }, []);
 
   const handleToggleDrawMode = useCallback(() => {
-    setMode((m) => (m === 'draw' ? 'idle' : 'draw'));
+    setMode((m) => {
+      const next = m === 'draw' ? 'idle' : 'draw';
+      if (next === 'draw') {
+        setReviewPopoverOpen(false);
+      }
+      return next;
+    });
   }, []);
 
   const handleToggleFreeze = useCallback(() => {
@@ -3378,7 +3913,11 @@ const AppInner: React.FC<AppProps> = ({
   }, [handleToggleSound]);
 
   const handleClickPrPill = useCallback(() => {
-    setPrConfigOpen((o) => !o);
+    setPrConfigOpen((o) => {
+      const next = !o;
+      if (next) setReviewPopoverOpen(false);
+      return next;
+    });
   }, []);
 
   const handleToggleDemoPersonaClick = useCallback(() => {
@@ -3451,10 +3990,12 @@ const AppInner: React.FC<AppProps> = ({
               attachedMotionClip={pendingMotionClip}
               author={currentAuthor}
               ideScheme={settings.ideScheme}
+              reviewMode={settings.reviewMode ?? 'batch'}
+              pendingCount={pendingPins.length}
               onUpdateDraftDrawing={handleUpdateDraftDrawing}
               onRecordMotion={() => startMotionRecording(true)}
               onClearMotionClip={() => setPendingMotionClip(null)}
-              onSubmit={(payload) => void handleCreatePin(payload)}
+              onSubmit={(payload, delivery) => void handleCreatePin(payload, delivery)}
               onCancel={() => {
                 setDraftPin(null);
                 setPendingMotionClip(null);
@@ -3472,13 +4013,34 @@ const AppInner: React.FC<AppProps> = ({
               isReplaying={isReplaying}
               ideScheme={settings.ideScheme}
               movingToLinear={movingLinearPinId === activePin.id}
+              pendingCount={pendingPins.length}
+              submittingPending={submittingReview}
               onClose={() => setActivePinId(null)}
               onReply={(body) => void handleReplyPin(activePin, body)}
               onSetStatus={(status) => void handleSetPinStatus(activePin, status)}
-              onUpdateDrawing={(drawing) => void handleUpdatePinDrawing(activePin, drawing)}
+              onUpdateDrawing={(drawing) =>
+                activePin.isPending
+                  ? void handleUpdatePendingPin({
+                      ...activePin,
+                      anchor: { ...activePin.anchor, drawing },
+                    })
+                  : void handleUpdatePinDrawing(activePin, drawing)
+              }
+              onUpdatePendingPin={(updated) => void handleUpdatePendingPin(updated)}
+              onPostPendingNow={(p) => void handlePostSinglePending(p)}
+              onOpenReviewSheet={() => {
+                setActivePinId(null);
+                setPrConfigOpen(false);
+                setMode((m) => (m === 'draw' ? 'idle' : m));
+                setReviewPopoverOpen(true);
+              }}
               onCopyDeepLink={() => void handleCopyDeepLink(activePin)}
               onMoveToLinear={() => void handleMoveToLinear(activePin)}
-              onDelete={() => void handleDeletePin(activePin)}
+              onDelete={() =>
+                activePin.isPending
+                  ? void handleDiscardPendingPin(activePin.id)
+                  : void handleDeletePin(activePin)
+              }
               onReplay={(steps) => void handleReplaySteps(steps, activePin.id)}
               onCopyForAi={() => void handleCopyPinForAi(activePin)}
             />
@@ -3489,16 +4051,20 @@ const AppInner: React.FC<AppProps> = ({
         <InboxDrawer
           open={inboxOpen}
           pr={pr}
-          pins={pins}
+          pins={allVisiblePins}
           currentRoute={currentRoute}
           resolvedMap={resolvedMap}
           activePinId={activePinId}
           syncStatus={syncStatus}
           lastSyncedAt={lastSyncedAt}
+          pendingCount={pendingPins.length}
           onClose={handleCloseInbox}
           onSelectPin={handleSelectPin}
           onNavigateAndSelect={handleNavigateAndSelect}
           onReplayPin={handleReplayPinFromInbox}
+          onSubmitAllPending={handleSubmitAllFromInbox}
+          onPostPendingNow={handlePostSinglePendingClick}
+          onDiscardPending={handleDiscardPendingClick}
           onCopyAllForAi={handleCopyAllForAiClick}
           onRefresh={handleRefreshInbox}
         />
@@ -3639,6 +4205,15 @@ const AppInner: React.FC<AppProps> = ({
           pr={pr}
           syncStatus={syncStatus}
           demoPersona={settings.demoPersona}
+          pendingPins={pendingPins}
+          submittingReview={submittingReview}
+          reviewPopoverOpen={reviewPopoverOpen}
+          onToggleReviewPopover={handleToggleReviewPopover}
+          onSubmitReview={handleSubmitReviewClick}
+          onPostSinglePending={handlePostSinglePendingClick}
+          onDiscardPending={handleDiscardPendingClick}
+          onDiscardAllPending={handleDiscardAllPendingClick}
+          onSelectPendingPin={handleSelectPendingPin}
           onTogglePinMode={handleTogglePinMode}
           onToggleDrawMode={handleToggleDrawMode}
           onSelectDrawShape={setDrawShape}

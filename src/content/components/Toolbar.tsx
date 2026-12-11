@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowUpRight,
   Circle,
+  Clock,
   Crosshair,
   Eye,
   EyeOff,
@@ -12,18 +13,24 @@ import {
   GitPullRequest,
   GripVertical,
   Inbox,
+  Layers,
+  Loader2,
   MapPinPlus,
   Minus,
   Pencil,
+  Send,
   Snowflake,
   Square,
+  Trash2,
   UserRound,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   DRAW_COLORS,
   type DrawShapeKind,
+  type PinThread,
   type PrRef,
   type SyncState,
 } from '../../shared/types';
@@ -47,6 +54,15 @@ export interface ToolbarProps {
   pr: PrRef | null;
   syncStatus: SyncState['status'];
   demoPersona: 'Designer' | 'Developer';
+  pendingPins: PinThread[];
+  submittingReview: boolean;
+  reviewPopoverOpen: boolean;
+  onToggleReviewPopover: () => void;
+  onSubmitReview: (summaryNote: string) => void;
+  onPostSinglePending: (pin: PinThread) => void;
+  onDiscardPending: (pinId: string) => void;
+  onDiscardAllPending: () => void;
+  onSelectPendingPin: (pin: PinThread) => void;
   onTogglePinMode: () => void;
   onToggleDrawMode: () => void;
   onSelectDrawShape: (shape: DrawShapeKind) => void;
@@ -65,7 +81,16 @@ export interface ToolbarProps {
 }
 
 type ActivePillTool = 'pin' | 'draw' | 'inspect' | 'recording' | 'impact';
-type ToolTipId = ActivePillTool | 'freeze' | 'slowmo' | 'inbox' | 'visibility' | 'sound' | 'pr' | 'persona';
+type ToolTipId =
+  | ActivePillTool
+  | 'freeze'
+  | 'slowmo'
+  | 'inbox'
+  | 'review'
+  | 'visibility'
+  | 'sound'
+  | 'pr'
+  | 'persona';
 
 const DRAW_SHAPES: Array<{
   id: DrawShapeKind;
@@ -92,6 +117,21 @@ function activeStrokeOption(width: number): number {
   return 5;
 }
 
+function renderCompactShapeIcon(shape: DrawShapeKind): React.ReactNode {
+  switch (shape) {
+    case 'rect':
+      return <Square size={9} />;
+    case 'ellipse':
+      return <Circle size={9} />;
+    case 'arrow':
+      return <ArrowUpRight size={10} />;
+    case 'line':
+      return <Minus size={10} />;
+    case 'freehand':
+      return <Pencil size={9} />;
+  }
+}
+
 const TOOLTIP_OPEN_DELAY_MS = 360;
 const TOOLTIP_COOLDOWN_MS = 250;
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
@@ -115,6 +155,15 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   pr,
   syncStatus,
   demoPersona,
+  pendingPins,
+  submittingReview,
+  reviewPopoverOpen,
+  onToggleReviewPopover,
+  onSubmitReview,
+  onPostSinglePending,
+  onDiscardPending,
+  onDiscardAllPending,
+  onSelectPendingPin,
   onTogglePinMode,
   onToggleDrawMode,
   onSelectDrawShape,
@@ -149,12 +198,59 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   const openTimerRef = useRef<number | null>(null);
   const cooldownTimerRef = useRef<number | null>(null);
 
+  // Submit Review sheet state
+  const [summaryNote, setSummaryNote] = useState('');
+  const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
+  const discardConfirmTimerRef = useRef<number | null>(null);
+
   useEffect(() => {
     return () => {
       if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
       if (cooldownTimerRef.current !== null) window.clearTimeout(cooldownTimerRef.current);
+      if (discardConfirmTimerRef.current !== null) {
+        window.clearTimeout(discardConfirmTimerRef.current);
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (!reviewPopoverOpen || pendingPins.length === 0) {
+      setConfirmDiscardAll(false);
+      if (discardConfirmTimerRef.current !== null) {
+        window.clearTimeout(discardConfirmTimerRef.current);
+        discardConfirmTimerRef.current = null;
+      }
+    }
+    if (pendingPins.length === 0) {
+      setSummaryNote('');
+    }
+  }, [reviewPopoverOpen, pendingPins.length]);
+
+  const handleDiscardAllClick = () => {
+    if (submittingReview) return;
+    if (!confirmDiscardAll) {
+      setConfirmDiscardAll(true);
+      if (discardConfirmTimerRef.current !== null) {
+        window.clearTimeout(discardConfirmTimerRef.current);
+      }
+      discardConfirmTimerRef.current = window.setTimeout(() => {
+        setConfirmDiscardAll(false);
+        discardConfirmTimerRef.current = null;
+      }, 3000);
+      return;
+    }
+    if (discardConfirmTimerRef.current !== null) {
+      window.clearTimeout(discardConfirmTimerRef.current);
+      discardConfirmTimerRef.current = null;
+    }
+    setConfirmDiscardAll(false);
+    onDiscardAllPending();
+  };
+
+  const handleSubmitReviewClick = () => {
+    if (submittingReview || pendingPins.length === 0) return;
+    onSubmitReview(summaryNote);
+  };
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -284,6 +380,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
   const tooltipBelow = Boolean(pos && pos.y < 56);
   const subbarBelow = Boolean(pos && pos.y < 104);
+  const sheetBelow = Boolean(pos && pos.y < 360);
   const selectedStrokeOpt = activeStrokeOption(drawStrokeWidth);
 
   const prLabel = pr
@@ -402,7 +499,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
     <div className="pinpr-toolbar-shell" style={shellStyle}>
       {/* Animated Draw Sub-Bar floating cleanly above the toolbar when Draw mode is active */}
       <AnimatePresence>
-        {mode === 'draw' && (
+        {mode === 'draw' && !reviewPopoverOpen && (
           <div
             className={`calque-draw-subbar-anchor${
               subbarBelow ? ' calque-draw-subbar-anchor--below' : ''
@@ -490,6 +587,193 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                     </button>
                   );
                 })}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Floating Submit Review Sheet */}
+      <AnimatePresence>
+        {reviewPopoverOpen && pendingPins.length > 0 && (
+          <div
+            className={`calque-review-sheet-anchor${
+              sheetBelow ? ' calque-review-sheet-anchor--below' : ''
+            }`}
+          >
+            <motion.div
+              key="calque-review-sheet"
+              className="calque-review-sheet"
+              role="dialog"
+              aria-label="Pending review batch"
+              initial={{ opacity: 0, scale: 0.96, y: sheetBelow ? -8 : 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{
+                opacity: 0,
+                scale: 0.96,
+                y: sheetBelow ? -6 : 6,
+                transition: { duration: 0.14, ease: EASE_OUT },
+              }}
+              transition={{ duration: 0.2, ease: EASE_OUT }}
+              style={{ transformOrigin: sheetBelow ? 'top center' : 'bottom center' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="calque-review-sheet-header">
+                <div className="calque-review-sheet-title-wrap">
+                  <Clock size={13} style={{ color: 'var(--pinpr-amber)', flexShrink: 0 }} />
+                  <span className="calque-review-sheet-title">Pending review</span>
+                  <span className="calque-review-count-pill">
+                    {pendingPins.length} unsent
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="pinpr-icon-btn"
+                  onClick={onToggleReviewPopover}
+                  title="Close (Esc)"
+                  aria-label="Close pending review sheet"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              <div className="calque-review-list pinpr-scroll">
+                {pendingPins.map((pin) => {
+                  const routeLabel = pin.anchor.route || pin.context.route || '/';
+                  const drawing = pin.anchor.drawing;
+                  return (
+                    <div
+                      key={pin.id}
+                      role="button"
+                      tabIndex={0}
+                      className="calque-review-item"
+                      onClick={() => onSelectPendingPin(pin)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectPendingPin(pin);
+                        }
+                      }}
+                    >
+                      <div className="calque-review-item-main">
+                        <div className="calque-review-item-meta">
+                          <span
+                            className={`calque-cat-dot calque-cat-dot--${pin.category}`}
+                            title={pin.category}
+                          />
+                          <span className="calque-review-route" title={routeLabel}>
+                            {routeLabel}
+                          </span>
+                          {drawing && (
+                            <span
+                              className="calque-review-shape-chip"
+                              title={`Drawing (${drawing.shape})`}
+                            >
+                              <span
+                                style={{
+                                  width: 6,
+                                  height: 6,
+                                  borderRadius: 999,
+                                  backgroundColor: drawing.color,
+                                }}
+                              />
+                              {renderCompactShapeIcon(drawing.shape)}
+                            </span>
+                          )}
+                        </div>
+                        <div className="calque-review-snippet">{pin.body}</div>
+                      </div>
+
+                      <div className="calque-review-row-actions">
+                        <button
+                          type="button"
+                          className="calque-review-row-btn"
+                          disabled={submittingReview}
+                          title="Post now"
+                          aria-label="Post this comment now"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onPostSinglePending(pin);
+                          }}
+                        >
+                          <Send size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="calque-review-row-btn calque-review-row-btn--danger"
+                          disabled={submittingReview}
+                          title="Discard draft"
+                          aria-label="Discard this draft"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDiscardPending(pin.id);
+                          }}
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="calque-review-summary-wrap">
+                <textarea
+                  rows={2}
+                  className="calque-review-textarea"
+                  placeholder="Add an optional summary note for this review..."
+                  value={summaryNote}
+                  disabled={submittingReview}
+                  onChange={(e) => setSummaryNote(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      handleSubmitReviewClick();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      onToggleReviewPopover();
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="calque-review-sheet-footer">
+                <button
+                  type="button"
+                  className={`calque-review-discard-btn ${
+                    confirmDiscardAll ? 'calque-review-discard-btn--confirm' : ''
+                  }`}
+                  disabled={submittingReview}
+                  onClick={handleDiscardAllClick}
+                  title={
+                    confirmDiscardAll
+                      ? 'Click again to discard all staged drafts'
+                      : 'Discard all staged drafts'
+                  }
+                >
+                  <Trash2 size={11} />
+                  <span>{confirmDiscardAll ? 'Confirm?' : 'Discard all'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="calque-submit-review-btn"
+                  disabled={submittingReview || pendingPins.length === 0}
+                  onClick={handleSubmitReviewClick}
+                >
+                  {submittingReview ? (
+                    <>
+                      <Loader2 size={12} className="pinpr-spin" />
+                      <span>Submitting…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Send size={11} />
+                      <span>Submit review ({pendingPins.length})</span>
+                    </>
+                  )}
+                </button>
               </div>
             </motion.div>
           </div>
@@ -779,6 +1063,46 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
             soundNotifications ? 'Sound alerts on' : 'Sound alerts muted'
           )}
         </motion.button>
+
+        {/* Pending Review Batch Pill (visible whenever drafts are staged) */}
+        <AnimatePresence>
+          {pendingPins.length > 0 && (
+            <motion.button
+              key="calque-review-trigger"
+              type="button"
+              className={`calque-review-btn ${
+                reviewPopoverOpen ? 'calque-review-btn--open' : ''
+              }`}
+              initial={{ opacity: 0, scale: 0.88 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{
+                opacity: 0,
+                scale: 0.88,
+                transition: { duration: 0.14, ease: EASE_OUT },
+              }}
+              transition={{ duration: 0.18, ease: EASE_OUT }}
+              whileTap={{ scale: 0.96 }}
+              onClick={onToggleReviewPopover}
+              onMouseEnter={() => handleToolEnter('review')}
+              onMouseLeave={() => handleToolLeave('review')}
+              onFocus={() => handleToolEnter('review')}
+              onBlur={() => handleToolLeave('review')}
+              aria-label={`Pending review (${pendingPins.length} unsent)`}
+              aria-expanded={reviewPopoverOpen}
+            >
+              <Layers size={12} />
+              <span>Review</span>
+              <span className="calque-review-badge">{pendingPins.length}</span>
+              {!reviewPopoverOpen &&
+                renderTooltip(
+                  'review',
+                  `${pendingPins.length} pending ${
+                    pendingPins.length === 1 ? 'comment' : 'comments'
+                  } to submit`
+                )}
+            </motion.button>
+          )}
+        </AnimatePresence>
 
         <div className="pinpr-toolbar-divider" />
 

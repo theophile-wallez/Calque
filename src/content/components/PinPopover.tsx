@@ -9,9 +9,11 @@ import {
   CheckCircle2,
   ChevronRight,
   Circle,
+  Clock,
   Code2,
   ExternalLink,
   HelpCircle,
+  Layers,
   Link2,
   Loader2,
   Minus,
@@ -41,6 +43,7 @@ import {
   type PinContext,
   type PinStatus,
   type PinThread,
+  type ReviewSubmissionMode,
 } from '../../shared/types';
 import { MotionPlayer } from './MotionPlayer';
 
@@ -60,10 +63,12 @@ export interface PinPopoverCreateProps {
   attachedMotionClip: MotionClip | null;
   author: string;
   ideScheme?: IdeScheme;
+  reviewMode?: ReviewSubmissionMode;
+  pendingCount?: number;
   onUpdateDraftDrawing?: (drawing: AnchorDrawing) => void;
   onRecordMotion: () => void;
   onClearMotionClip?: () => void;
-  onSubmit: (payload: CreatePinPayload) => void;
+  onSubmit: (payload: CreatePinPayload, delivery: ReviewSubmissionMode) => void;
   onCancel: () => void;
 }
 
@@ -75,10 +80,15 @@ export interface PinPopoverViewProps {
   isReplaying: boolean;
   ideScheme: IdeScheme;
   movingToLinear?: boolean;
+  pendingCount?: number;
+  submittingPending?: boolean;
   onClose: () => void;
   onReply: (body: string) => void;
   onSetStatus: (status: PinStatus) => void;
   onUpdateDrawing?: (drawing: AnchorDrawing) => void;
+  onUpdatePendingPin?: (updated: PinThread) => void;
+  onPostPendingNow?: (pin: PinThread) => void;
+  onOpenReviewSheet?: () => void;
   onCopyDeepLink: () => void;
   onMoveToLinear: () => void;
   onDelete: () => void;
@@ -307,8 +317,14 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   const [copiedAi, setCopiedAi] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editingPending, setEditingPending] = useState(false);
+  const [editBody, setEditBody] = useState(props.mode === 'view' ? props.pin.body : '');
+  const [editCategory, setEditCategory] = useState<PinCategory>(
+    props.mode === 'view' ? props.pin.category : 'design'
+  );
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const copiedAiTimerRef = useRef<number | null>(null);
   const copiedLinkTimerRef = useRef<number | null>(null);
 
@@ -331,12 +347,27 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
 
   // Reset view-mode transient states when switching pins
   const viewPinId = props.mode === 'view' ? props.pin.id : null;
+  const viewPinBody = props.mode === 'view' ? props.pin.body : '';
+  const viewPinCategory = props.mode === 'view' ? props.pin.category : 'design';
   useEffect(() => {
     setReplyText('');
     setCopiedAi(false);
     setCopiedLink(false);
     setConfirmDelete(false);
+    setEditingPending(false);
+    setEditBody(viewPinBody);
+    setEditCategory(viewPinCategory);
   }, [viewPinId]);
+
+  useEffect(() => {
+    if (editingPending) {
+      const id = window.setTimeout(() => {
+        editTextareaRef.current?.focus();
+      }, 20);
+      return () => window.clearTimeout(id);
+    }
+    return undefined;
+  }, [editingPending]);
 
   // Auto-focus textarea in create mode
   useEffect(() => {
@@ -382,6 +413,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     props.mode,
     viewPinId,
     stepsExpanded,
+    editingPending,
     localMotionClip,
     props.mode === 'view' ? props.pin.replies.length : 0,
     props.mode === 'view' ? props.pin.status : null,
@@ -395,15 +427,20 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   if (props.mode === 'create') {
     const canSubmit = body.trim().length > 0;
     const createIdeScheme: IdeScheme = props.ideScheme ?? 'cursor';
+    const reviewMode: ReviewSubmissionMode = props.reviewMode ?? 'batch';
+    const isBatchDefault = reviewMode === 'batch';
 
-    const handleSubmit = () => {
+    const handleSubmit = (delivery: ReviewSubmissionMode) => {
       if (!canSubmit) return;
-      props.onSubmit({
-        body: body.trim(),
-        category,
-        replaySteps: includeSteps && editableSteps.length > 0 ? editableSteps : undefined,
-        motionClip: localMotionClip ?? undefined,
-      });
+      props.onSubmit(
+        {
+          body: body.trim(),
+          category,
+          replaySteps: includeSteps && editableSteps.length > 0 ? editableSteps : undefined,
+          motionClip: localMotionClip ?? undefined,
+        },
+        delivery
+      );
     };
 
     const removeStep = (idx: number) => {
@@ -551,7 +588,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
-                handleSubmit();
+                handleSubmit(reviewMode);
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 props.onCancel();
@@ -651,7 +688,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                 Attach Motion Clip
               </button>
               <span style={{ fontSize: 11, color: 'var(--pinpr-text-subtle)' }}>
-                ⌘/Ctrl + Enter to post
+                {isBatchDefault ? '⌘/Ctrl + Enter to add' : '⌘/Ctrl + Enter to post'}
               </span>
             </div>
           )}
@@ -666,15 +703,53 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             >
               Cancel
             </button>
-            <button
-              type="button"
-              className="pinpr-btn pinpr-btn--primary"
-              disabled={!canSubmit}
-              onClick={handleSubmit}
-            >
-              <Send size={12} />
-              Post Pin
-            </button>
+            <div className="calque-popover-actions-split">
+              {isBatchDefault ? (
+                <>
+                  <button
+                    type="button"
+                    className="calque-btn-ghost-send"
+                    disabled={!canSubmit}
+                    onClick={() => handleSubmit('instant')}
+                    title="Post this comment directly to GitHub without waiting for review submit"
+                  >
+                    <Send size={11} />
+                    Post now
+                  </button>
+                  <button
+                    type="button"
+                    className="pinpr-btn pinpr-btn--primary"
+                    disabled={!canSubmit}
+                    onClick={() => handleSubmit('batch')}
+                  >
+                    <Layers size={12} />
+                    Add to review
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="calque-btn-ghost-send"
+                    disabled={!canSubmit}
+                    onClick={() => handleSubmit('batch')}
+                    title="Stage this comment locally in your pending review batch"
+                  >
+                    <Layers size={11} />
+                    Save to review
+                  </button>
+                  <button
+                    type="button"
+                    className="pinpr-btn pinpr-btn--primary"
+                    disabled={!canSubmit}
+                    onClick={() => handleSubmit('instant')}
+                  >
+                    <Send size={12} />
+                    Post pin
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       </motion.div>
@@ -683,9 +758,37 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
 
   // ==================== View Mode ====================
   const { pin } = props;
-  const isFixed = pin.status === 'fixed';
-  const isResolved = pin.status === 'resolved';
+  const isPending = Boolean(pin.isPending);
+  const isFixed = !isPending && pin.status === 'fixed';
+  const isResolved = !isPending && pin.status === 'resolved';
   const shortFixedSha = pin.fixedCommitSha ? pin.fixedCommitSha.slice(0, 7) : undefined;
+  const effectivePendingCount = Math.max(1, props.pendingCount ?? 1);
+
+  const handleSavePendingEdit = () => {
+    const trimmed = editBody.trim();
+    if (!trimmed) return;
+    props.onUpdatePendingPin?.({
+      ...pin,
+      body: trimmed,
+      category: editCategory,
+      isPending: true,
+      updatedAt: new Date().toISOString(),
+    });
+    setEditingPending(false);
+  };
+
+  const handleDrawingChange = (nextDrawing: AnchorDrawing) => {
+    if (isPending && props.onUpdatePendingPin) {
+      props.onUpdatePendingPin({
+        ...pin,
+        anchor: { ...pin.anchor, drawing: nextDrawing },
+        isPending: true,
+        updatedAt: new Date().toISOString(),
+      });
+      return;
+    }
+    props.onUpdateDrawing?.(nextDrawing);
+  };
 
   const handleReplySubmit = () => {
     const trimmed = replyText.trim();
@@ -745,28 +848,35 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     >
       <div className="pinpr-popover-header">
         <div className="pinpr-popover-header-left" style={{ flexWrap: 'wrap' }}>
-          <span
-            className={`pinpr-pill ${
-              isFixed
-                ? 'pinpr-pill--fixed'
+          {isPending ? (
+            <span className="calque-pending-badge">
+              <Clock size={10} />
+              Pending · unsent
+            </span>
+          ) : (
+            <span
+              className={`pinpr-pill ${
+                isFixed
+                  ? 'pinpr-pill--fixed'
+                  : isResolved
+                    ? 'pinpr-pill--resolved'
+                    : 'pinpr-pill--open'
+              }`}
+            >
+              {isResolved ? (
+                <CheckCircle2 size={11} />
+              ) : isFixed ? (
+                <Wrench size={10} />
+              ) : null}
+              {isFixed
+                ? shortFixedSha
+                  ? `Fixed · to verify (${shortFixedSha})`
+                  : 'Fixed · to verify'
                 : isResolved
-                  ? 'pinpr-pill--resolved'
-                  : 'pinpr-pill--open'
-            }`}
-          >
-            {isResolved ? (
-              <CheckCircle2 size={11} />
-            ) : isFixed ? (
-              <Wrench size={10} />
-            ) : null}
-            {isFixed
-              ? shortFixedSha
-                ? `Fixed · to verify (${shortFixedSha})`
-                : 'Fixed · to verify'
-              : isResolved
-                ? 'Resolved'
-                : 'Open'}
-          </span>
+                  ? 'Resolved'
+                  : 'Open'}
+            </span>
+          )}
           <span className={`pinpr-pill pinpr-cat-${pin.category}`}>{pin.category}</span>
           {!props.isResolvedOnPage && (
             <span
@@ -778,7 +888,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
           )}
         </div>
         <div className="pinpr-popover-header-right">
-          {pin.githubCommentUrl && (
+          {!isPending && pin.githubCommentUrl && (
             <a
               href={pin.githubCommentUrl}
               target="_blank"
@@ -802,7 +912,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
       </div>
 
       <div className="pinpr-popover-body pinpr-scroll">
-        {/* Author + timestamp + Linear badge/action */}
+        {/* Author + timestamp + Linear badge/action (or inline Edit for pending drafts) */}
         <div className="pinpr-author-row">
           <div className="pinpr-author-info">
             <span className="pinpr-avatar">
@@ -818,7 +928,24 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             </span>
           </div>
 
-          {pin.linearIssue ? (
+          {isPending ? (
+            !editingPending && props.onUpdatePendingPin && (
+              <button
+                type="button"
+                className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+                onClick={() => {
+                  setEditBody(pin.body);
+                  setEditCategory(pin.category);
+                  setEditingPending(true);
+                }}
+                title="Edit draft comment"
+              >
+                <Pencil size={10} />
+                Edit
+              </button>
+            )
+          ) : pin.linearIssue ? (
             <a
               href={pin.linearIssue.url}
               target="_blank"
@@ -872,15 +999,75 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
         </div>
 
         {/* Drawing color & stroke bar for drawn annotations */}
-        {pin.anchor.drawing && props.onUpdateDrawing && (
+        {pin.anchor.drawing && (props.onUpdateDrawing || (isPending && props.onUpdatePendingPin)) && (
           <DrawingControlsBar
             drawing={pin.anchor.drawing}
-            onChange={props.onUpdateDrawing}
+            onChange={handleDrawingChange}
           />
         )}
 
-        {/* Pin comment body */}
-        <div className="pinpr-comment-body">{pin.body}</div>
+        {/* Pin comment body (or inline draft editor for pending pins) */}
+        {isPending && editingPending ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="pinpr-category-row">
+              {CATEGORIES.map((cat) => {
+                const isActive = editCategory === cat.id;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={`pinpr-cat-btn ${isActive ? 'pinpr-cat-btn--active' : ''}`}
+                    onClick={() => setEditCategory(cat.id)}
+                  >
+                    {cat.icon}
+                    {cat.label}
+                  </button>
+                );
+              })}
+            </div>
+            <textarea
+              ref={editTextareaRef}
+              className="pinpr-textarea"
+              value={editBody}
+              onChange={(e) => setEditBody(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSavePendingEdit();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setEditingPending(false);
+                }
+              }}
+            />
+            <div className="pinpr-footer-actions">
+              <span style={{ fontSize: 10.5, color: 'var(--pinpr-text-subtle)' }}>
+                ⌘/Ctrl + Enter to save
+              </span>
+              <div className="pinpr-footer-group">
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                  onClick={() => setEditingPending(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--primary pinpr-btn--sm"
+                  disabled={editBody.trim().length === 0}
+                  onClick={handleSavePendingEdit}
+                >
+                  <Check size={11} />
+                  Save draft
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="pinpr-comment-body">{pin.body}</div>
+        )}
 
         {/* Action Replay steps */}
         {pin.replaySteps && pin.replaySteps.length > 0 && (
@@ -965,74 +1152,130 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
         </AnimatePresence>
       </div>
 
-      {/* Footer: Reply input + 3-state Lifecycle + Copy link / Copy for AI / Delete */}
-      <div className="pinpr-popover-footer">
-        <div className="pinpr-reply-form">
-          <input
-            type="text"
-            className="pinpr-input"
-            placeholder="Write a reply… (⌘/Ctrl+Enter)"
-            value={replyText}
-            onChange={(e) => setReplyText(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                e.preventDefault();
-                handleReplySubmit();
-              } else if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                handleReplySubmit();
-              } else if (e.key === 'Escape') {
-                e.preventDefault();
-                props.onClose();
-              }
-            }}
-          />
-          <button
-            type="button"
-            className="pinpr-btn pinpr-btn--primary pinpr-btn--sm"
-            style={{ height: 32, padding: '0 10px' }}
-            disabled={replyText.trim().length === 0}
-            onClick={handleReplySubmit}
-            title="Send reply"
-          >
-            <Send size={12} />
-          </button>
-        </div>
-
-        <div className="pinpr-footer-actions" style={{ flexWrap: 'wrap' }}>
-          <div className="pinpr-footer-group" style={{ flexWrap: 'wrap' }}>
-            {pin.status === 'open' && (
-              <>
-                <button
-                  type="button"
-                  className="pinpr-btn pinpr-btn--violet pinpr-btn--sm"
-                  onClick={() => props.onSetStatus('fixed')}
-                  title="Mark as fixed so the reviewer can verify on the next preview deploy"
-                >
-                  <Wrench size={11} />
-                  Mark Fixed
-                </button>
-                <button
-                  type="button"
-                  className="pinpr-btn pinpr-btn--emerald pinpr-btn--sm"
-                  onClick={() => props.onSetStatus('resolved')}
-                >
-                  <Check size={11} />
-                  Resolve
-                </button>
-              </>
+      {/* Footer: Pending Draft Actions OR Published Reply + 3-state Lifecycle */}
+      {isPending ? (
+        <div className="pinpr-popover-footer">
+          <div className="calque-pending-hint-bar">
+            <span>
+              Part of your pending review ({effectivePendingCount} staged)
+            </span>
+            {props.onOpenReviewSheet && (
+              <button
+                type="button"
+                className="calque-pending-hint-link"
+                onClick={props.onOpenReviewSheet}
+              >
+                Review &amp; submit all
+              </button>
             )}
+          </div>
+          <div className="pinpr-footer-actions">
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--danger pinpr-btn--sm"
+              disabled={props.submittingPending}
+              onClick={props.onDelete}
+              title="Discard this pending draft"
+            >
+              <Trash2 size={11} />
+              Discard
+            </button>
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--primary"
+              disabled={props.submittingPending}
+              onClick={() => props.onPostPendingNow?.(pin)}
+              title="Publish this single comment to GitHub right now"
+            >
+              {props.submittingPending ? (
+                <Loader2 size={12} className="pinpr-spin" />
+              ) : (
+                <Send size={12} />
+              )}
+              Post now
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="pinpr-popover-footer">
+          <div className="pinpr-reply-form">
+            <input
+              type="text"
+              className="pinpr-input"
+              placeholder="Write a reply… (⌘/Ctrl+Enter)"
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  handleReplySubmit();
+                } else if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleReplySubmit();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  props.onClose();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--primary pinpr-btn--sm"
+              style={{ height: 32, padding: '0 10px' }}
+              disabled={replyText.trim().length === 0}
+              onClick={handleReplySubmit}
+              title="Send reply"
+            >
+              <Send size={12} />
+            </button>
+          </div>
 
-            {pin.status === 'fixed' && (
-              <>
-                <button
-                  type="button"
-                  className="pinpr-btn pinpr-btn--emerald pinpr-btn--sm"
-                  onClick={() => props.onSetStatus('resolved')}
-                >
-                  <Check size={11} />
-                  Verify &amp; Resolve
-                </button>
+          <div className="pinpr-footer-actions" style={{ flexWrap: 'wrap' }}>
+            <div className="pinpr-footer-group" style={{ flexWrap: 'wrap' }}>
+              {pin.status === 'open' && (
+                <>
+                  <button
+                    type="button"
+                    className="pinpr-btn pinpr-btn--violet pinpr-btn--sm"
+                    onClick={() => props.onSetStatus('fixed')}
+                    title="Mark as fixed so the reviewer can verify on the next preview deploy"
+                  >
+                    <Wrench size={11} />
+                    Mark Fixed
+                  </button>
+                  <button
+                    type="button"
+                    className="pinpr-btn pinpr-btn--emerald pinpr-btn--sm"
+                    onClick={() => props.onSetStatus('resolved')}
+                  >
+                    <Check size={11} />
+                    Resolve
+                  </button>
+                </>
+              )}
+
+              {pin.status === 'fixed' && (
+                <>
+                  <button
+                    type="button"
+                    className="pinpr-btn pinpr-btn--emerald pinpr-btn--sm"
+                    onClick={() => props.onSetStatus('resolved')}
+                  >
+                    <Check size={11} />
+                    Verify &amp; Resolve
+                  </button>
+                  <button
+                    type="button"
+                    className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                    onClick={() => props.onSetStatus('open')}
+                  >
+                    <RotateCcw size={11} />
+                    Reopen
+                  </button>
+                </>
+              )}
+
+              {pin.status === 'resolved' && (
                 <button
                   type="button"
                   className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
@@ -1041,89 +1284,78 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                   <RotateCcw size={11} />
                   Reopen
                 </button>
-              </>
-            )}
+              )}
 
-            {pin.status === 'resolved' && (
               <button
                 type="button"
                 className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
-                onClick={() => props.onSetStatus('open')}
+                style={{ minWidth: 88 }}
+                onClick={handleCopyLink}
+                title="Copy deep link (#calque=...) to share this pin"
               >
-                <RotateCcw size={11} />
-                Reopen
+                <MorphLabel stateKey={copiedLink ? 'copied' : 'idle'}>
+                  {copiedLink ? (
+                    <>
+                      <Check size={11} style={{ color: 'var(--pinpr-emerald)' }} />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Link2 size={11} />
+                      <span>Copy link</span>
+                    </>
+                  )}
+                </MorphLabel>
               </button>
-            )}
 
-            <button
+              <button
+                type="button"
+                className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                style={{ minWidth: 98 }}
+                onClick={handleCopyAi}
+                title="Copy structured prompt for AI coding agent"
+              >
+                <MorphLabel stateKey={copiedAi ? 'copied' : 'idle'}>
+                  {copiedAi ? (
+                    <>
+                      <Check size={11} style={{ color: 'var(--pinpr-emerald)' }} />
+                      <span>Copied!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={11} />
+                      <span>Copy for AI</span>
+                    </>
+                  )}
+                </MorphLabel>
+              </button>
+            </div>
+
+            <motion.button
               type="button"
-              className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
-              style={{ minWidth: 88 }}
-              onClick={handleCopyLink}
-              title="Copy deep link (#calque=...) to share this pin"
+              layout
+              style={{ borderRadius: confirmDelete ? 6 : 7 }}
+              transition={{ type: 'spring', duration: 0.26, bounce: 0 }}
+              className={
+                confirmDelete
+                  ? 'pinpr-btn pinpr-btn--danger pinpr-btn--sm pinpr-motion-btn'
+                  : 'pinpr-icon-btn pinpr-icon-btn--danger pinpr-motion-btn'
+              }
+              onClick={handleDeleteClick}
+              onBlur={() => setConfirmDelete(false)}
+              title={confirmDelete ? 'Click again to confirm deletion' : 'Delete pin'}
             >
-              <MorphLabel stateKey={copiedLink ? 'copied' : 'idle'}>
-                {copiedLink ? (
-                  <>
-                    <Check size={11} style={{ color: 'var(--pinpr-emerald)' }} />
-                    <span>Copied!</span>
-                  </>
+              <MorphLabel stateKey={confirmDelete ? 'confirm' : 'idle'}>
+                {confirmDelete ? (
+                  <span>Confirm?</span>
                 ) : (
-                  <>
-                    <Link2 size={11} />
-                    <span>Copy link</span>
-                  </>
+                  <Trash2 size={13} />
                 )}
               </MorphLabel>
-            </button>
-
-            <button
-              type="button"
-              className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
-              style={{ minWidth: 98 }}
-              onClick={handleCopyAi}
-              title="Copy structured prompt for AI coding agent"
-            >
-              <MorphLabel stateKey={copiedAi ? 'copied' : 'idle'}>
-                {copiedAi ? (
-                  <>
-                    <Check size={11} style={{ color: 'var(--pinpr-emerald)' }} />
-                    <span>Copied!</span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={11} />
-                    <span>Copy for AI</span>
-                  </>
-                )}
-              </MorphLabel>
-            </button>
+            </motion.button>
           </div>
-
-          <motion.button
-            type="button"
-            layout
-            style={{ borderRadius: confirmDelete ? 6 : 7 }}
-            transition={{ type: 'spring', duration: 0.26, bounce: 0 }}
-            className={
-              confirmDelete
-                ? 'pinpr-btn pinpr-btn--danger pinpr-btn--sm pinpr-motion-btn'
-                : 'pinpr-icon-btn pinpr-icon-btn--danger pinpr-motion-btn'
-            }
-            onClick={handleDeleteClick}
-            onBlur={() => setConfirmDelete(false)}
-            title={confirmDelete ? 'Click again to confirm deletion' : 'Delete pin'}
-          >
-            <MorphLabel stateKey={confirmDelete ? 'confirm' : 'idle'}>
-              {confirmDelete ? (
-                <span>Confirm?</span>
-              ) : (
-                <Trash2 size={13} />
-              )}
-            </MorphLabel>
-          </motion.button>
         </div>
-      </div>
+      )}
     </motion.div>
   );
 };

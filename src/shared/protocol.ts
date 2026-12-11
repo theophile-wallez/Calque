@@ -128,7 +128,8 @@ export function isSafeHttpsUrl(raw: unknown, allowedHosts?: readonly string[]): 
   return true;
 }
 
-interface SerializedPinPayload extends Omit<PinThread, 'motionClip' | 'githubCommentId' | 'githubCommentUrl'> {
+interface SerializedPinPayload
+  extends Omit<PinThread, 'motionClip' | 'githubCommentId' | 'githubCommentUrl' | 'isPending'> {
   v: 1;
   motionClipGz?: string;
 }
@@ -390,6 +391,7 @@ export async function serializePinComment(pin: PinThread): Promise<string> {
     motionClip,
     githubCommentId: _commentId,
     githubCommentUrl: _commentUrl,
+    isPending: _isPending,
     ...rest
   } = pin;
 
@@ -473,6 +475,59 @@ export async function serializePinComment(pin: PinThread): Promise<string> {
   }
 
   return `${minimalVisible}\n\n${bestHidden}`;
+}
+
+/**
+ * Generates a readable GitHub PR review summary Markdown comment when a reviewer
+ * includes a non-empty summary note while submitting a pending review batch.
+ */
+export function serializeReviewSummaryComment(params: {
+  pr: PrRef;
+  pins: PinThread[];
+  summaryNote: string;
+  actor: string;
+}): string {
+  const { pr, pins, summaryNote, actor } = params;
+  const safeNote = sanitizeHtmlCommentBoundaries(summaryNote.trim());
+  const safeActor = sanitizeHtmlCommentBoundaries(actor.trim() || 'calque');
+  const prLabel = `${pr.owner}/${pr.repo}#${pr.prNumber}`;
+  const countLabel = pins.length === 1 ? '1 comment' : `${pins.length} comments`;
+
+  const lines: string[] = ['### Calque Design Review Summary'];
+
+  if (safeNote) {
+    lines.push('', safeNote);
+  }
+
+  if (pins.length > 0) {
+    lines.push('', `**Submitted annotations (${pins.length}):**`);
+    for (const pin of pins) {
+      const categoryLabel = CATEGORY_LABELS[pin.category] ?? 'Design';
+      const route = escapeInlineCode(pin.anchor.route || pin.context.route || '/');
+      const compactBody = sanitizeHtmlCommentBoundaries(pin.body.replace(/\s+/g, ' ').trim());
+      const truncatedBody =
+        compactBody.length > 120
+          ? `${compactBody.slice(0, 119).trimEnd()}…`
+          : compactBody || (pin.anchor.drawing ? `${DRAW_SHAPE_LABELS[pin.anchor.drawing.shape] ?? 'Drawing'} annotation` : '(no note)');
+      const linkSuffix =
+        pin.githubCommentUrl && isSafeHttpsUrl(pin.githubCommentUrl, ['github.com'])
+          ? ` ([comment](${pin.githubCommentUrl}))`
+          : '';
+      lines.push(`- \`${categoryLabel}\` · \`${route}\` — ${truncatedBody}${linkSuffix}`);
+    }
+  }
+
+  lines.push(
+    '',
+    `---`,
+    `<sub>Submitted by **@${safeActor}** · ${countLabel} · \`${escapeInlineCode(prLabel)}\`</sub>`
+  );
+
+  const output = lines.join('\n');
+  if (output.length <= MAX_GITHUB_COMMENT_LENGTH) {
+    return output;
+  }
+  return `${output.slice(0, MAX_GITHUB_COMMENT_LENGTH - 1).trimEnd()}…`;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
