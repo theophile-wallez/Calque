@@ -544,7 +544,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                       layoutId="pinpr-cat-active"
                       style={{
                         position: 'absolute',
-                        inset: -1,
+                        inset: 0,
                         borderRadius: 9999,
                         background: 'var(--pinpr-accent-soft)',
                         border: '1px solid rgba(250, 82, 15, 0.55)',

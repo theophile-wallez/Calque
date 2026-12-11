@@ -88,21 +88,19 @@ export const PINPR_STYLES = /* css */ `
   --pinpr-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
-.pinpr-root button,
-.pinpr-root input,
-.pinpr-root textarea {
+:where(.pinpr-root button, .pinpr-root input, .pinpr-root textarea) {
   font-family: inherit;
   color: inherit;
 }
 
-.pinpr-root button {
+:where(.pinpr-root button) {
   cursor: pointer;
   border: none;
   background: transparent;
   padding: 0;
 }
 
-.pinpr-root button:disabled {
+:where(.pinpr-root button:disabled) {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -1406,10 +1404,11 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 4px 9px;
+  padding: 4px 8.5px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
+  line-height: 1.25;
   color: var(--pinpr-text-muted);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--pinpr-border);
