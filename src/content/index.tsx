@@ -99,7 +99,7 @@ async function resolveCurrentTabPr(): Promise<{
 }> {
   const matchRes = await sendBackgroundMessage<{
     pr: PrRef | null;
-    source: 'rule' | 'manual' | 'none';
+    source: 'rule' | 'learned' | 'discovered' | 'manual' | 'ambiguous' | 'none';
     autoActivate?: boolean;
   }>({
     type: 'RESOLVE_PR_FOR_URL',
@@ -107,7 +107,9 @@ async function resolveCurrentTabPr(): Promise<{
   });
 
   const pr = matchRes.ok ? matchRes.pr : null;
-  const source: SyncState['matchSource'] = matchRes.ok ? matchRes.source : 'none';
+  const rawSource = matchRes.ok ? matchRes.source : 'none';
+  const source: SyncState['matchSource'] =
+    rawSource === 'ambiguous' ? 'none' : rawSource;
   const autoActivate = matchRes.ok ? (matchRes.autoActivate ?? true) : true;
 
   return { pr, source, autoActivate };
@@ -173,6 +175,22 @@ function bootstrap(): void {
             mountOverlay({
               pr: message.pr,
               matchSource: message.pr.isDemo ? 'demo' : 'manual',
+              standalone: false,
+            });
+          }
+          sendResponse({ ok: true, mounted: Boolean(mounted) });
+          return false;
+        }
+
+        if (message.type === 'CONFIRM_LEARNED_REPO') {
+          if (
+            (!message.origin || message.origin === window.location.origin) &&
+            message.pr &&
+            !mounted
+          ) {
+            mountOverlay({
+              pr: message.pr,
+              matchSource: 'learned',
               standalone: false,
             });
           }

@@ -7,6 +7,7 @@ import {
   type PinStatusFallbackPatch,
 } from '../shared/protocol';
 import type {
+  DiscoveredPrCandidate,
   GithubUser,
   PinReply,
   PinThread,
@@ -20,6 +21,96 @@ const GITHUB_WEB_ORIGIN = 'https://github.com';
 const GITHUB_API_VERSION = '2022-11-28';
 const MAX_COMMENT_PAGES = 10;
 const MAX_PR_FILE_PAGES = 3;
+const DISCOVER_REST_MAX_REPOS = 12;
+const DISCOVER_REST_BATCH_SIZE = 4;
+
+const DISCOVER_PR_GRAPHQL_QUERY = `
+query CalqueDiscoverPr($prNumber: Int!) {
+  viewer {
+    repositories(first: 40, orderBy: { field: PUSHED_AT, direction: DESC }, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]) {
+      nodes {
+        owner { login }
+        name
+        pullRequest(number: $prNumber) {
+          number
+          title
+          state
+          url
+          updatedAt
+        }
+      }
+    }
+    repositoriesContributedTo(first: 20, orderBy: { field: PUSHED_AT, direction: DESC }, includeUserRepositories: true) {
+      nodes {
+        owner { login }
+        name
+        pullRequest(number: $prNumber) {
+          number
+          title
+          state
+          url
+          updatedAt
+        }
+      }
+    }
+  }
+}
+`;
+
+interface GraphqlDiscoverRepoNode {
+  owner?: { login?: unknown } | null;
+  name?: unknown;
+  pullRequest?: {
+    number?: unknown;
+    title?: unknown;
+    state?: unknown;
+    url?: unknown;
+    updatedAt?: unknown;
+  } | null;
+}
+
+interface GraphqlDiscoverResponse {
+  data?: {
+    viewer?: {
+      repositories?: { nodes?: Array<GraphqlDiscoverRepoNode | null> | null } | null;
+      repositoriesContributedTo?: { nodes?: Array<GraphqlDiscoverRepoNode | null> | null } | null;
+    } | null;
+  } | null;
+}
+
+interface GithubRestRepoDto {
+  name?: unknown;
+  owner?: { login?: unknown } | null;
+}
+
+interface GithubRestPullDto {
+  number?: unknown;
+  title?: unknown;
+  state?: unknown;
+  merged_at?: unknown;
+  updated_at?: unknown;
+  html_url?: unknown;
+}
+
+function normalizeGraphqlPrState(raw: unknown): DiscoveredPrCandidate['state'] {
+  if (typeof raw === 'string') {
+    const upper = raw.toUpperCase();
+    if (upper === 'OPEN' || upper === 'MERGED' || upper === 'CLOSED') {
+      return upper;
+    }
+  }
+  return 'CLOSED';
+}
+
+function normalizeRestPrState(state: unknown, mergedAt: unknown): DiscoveredPrCandidate['state'] {
+  if (typeof state === 'string' && state.toLowerCase() === 'open') {
+    return 'OPEN';
+  }
+  if (typeof mergedAt === 'string' && mergedAt.trim().length > 0) {
+    return 'MERGED';
+  }
+  return 'CLOSED';
+}
 
 export class GithubApiError extends Error {
   override readonly name = 'GithubApiError';
@@ -431,5 +522,191 @@ export class GithubClient {
     }
 
     return { files, truncated };
+  }
+
+  /**
+   * Searches repositories accessible to the authenticated user for a pull request
+   * with the given PR number. Uses a single GraphQL query first, falling back to
+   * batched REST lookups if GraphQL is unavailable or returns no viewer data.
+   */
+  async discoverPrByNumber(prNumber: number): Promise<DiscoveredPrCandidate[]> {
+    if (!Number.isSafeInteger(prNumber) || prNumber <= 0) {
+      return [];
+    }
+
+    const graphqlResult = await this.discoverPrViaGraphql(prNumber);
+    if (graphqlResult !== null) {
+      return graphqlResult;
+    }
+
+    return this.discoverPrViaRestFallback(prNumber);
+  }
+
+  private async discoverPrViaGraphql(prNumber: number): Promise<DiscoveredPrCandidate[] | null> {
+    try {
+      const response = await this.fetchImpl(`${GITHUB_API_BASE}/graphql`, {
+        method: 'POST',
+        headers: this.buildHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({
+          query: DISCOVER_PR_GRAPHQL_QUERY,
+          variables: { prNumber },
+        }),
+      });
+
+      if (!response.ok) {
+        return null;
+      }
+
+      const payload = (await response.json()) as GraphqlDiscoverResponse;
+      const viewer = payload?.data?.viewer;
+      if (!viewer || typeof viewer !== 'object') {
+        return null;
+      }
+
+      const nodes: Array<GraphqlDiscoverRepoNode | null> = [
+        ...(Array.isArray(viewer.repositories?.nodes) ? viewer.repositories.nodes : []),
+        ...(Array.isArray(viewer.repositoriesContributedTo?.nodes)
+          ? viewer.repositoriesContributedTo.nodes
+          : []),
+      ];
+
+      const seen = new Set<string>();
+      const candidates: DiscoveredPrCandidate[] = [];
+
+      for (const node of nodes) {
+        if (!node || !node.pullRequest) continue;
+        const owner = typeof node.owner?.login === 'string' ? node.owner.login.trim() : '';
+        const repo = typeof node.name === 'string' ? node.name.trim() : '';
+        if (!owner || !repo) continue;
+
+        const key = `${owner}/${repo}`.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        const pr = node.pullRequest;
+        const resolvedPrNumber =
+          typeof pr.number === 'number' && Number.isSafeInteger(pr.number) && pr.number > 0
+            ? pr.number
+            : prNumber;
+        const title = typeof pr.title === 'string' ? pr.title : `PR #${resolvedPrNumber}`;
+        const htmlUrl = sanitizeGithubBlobUrl(pr.url);
+        const updatedAt =
+          typeof pr.updatedAt === 'string' && pr.updatedAt.trim().length > 0
+            ? pr.updatedAt.trim()
+            : undefined;
+
+        candidates.push({
+          owner,
+          repo,
+          prNumber: resolvedPrNumber,
+          title,
+          state: normalizeGraphqlPrState(pr.state),
+          ...(updatedAt !== undefined ? { updatedAt } : {}),
+          ...(htmlUrl !== undefined ? { htmlUrl } : {}),
+        });
+      }
+
+      return candidates;
+    } catch {
+      return null;
+    }
+  }
+
+  private async discoverPrViaRestFallback(prNumber: number): Promise<DiscoveredPrCandidate[]> {
+    let reposResponse: Response;
+    try {
+      reposResponse = await this.fetchImpl(
+        `${GITHUB_API_BASE}/user/repos?sort=pushed&direction=desc&per_page=15&affiliation=owner,collaborator,organization_member`,
+        {
+          method: 'GET',
+          headers: this.buildHeaders(),
+        }
+      );
+    } catch {
+      return [];
+    }
+
+    if (!reposResponse.ok) {
+      return [];
+    }
+
+    let rawRepos: unknown;
+    try {
+      rawRepos = await reposResponse.json();
+    } catch {
+      return [];
+    }
+
+    if (!Array.isArray(rawRepos)) {
+      return [];
+    }
+
+    const repos: Array<{ owner: string; repo: string }> = [];
+    const seenRepos = new Set<string>();
+    for (const entry of rawRepos as GithubRestRepoDto[]) {
+      const owner = typeof entry?.owner?.login === 'string' ? entry.owner.login.trim() : '';
+      const repo = typeof entry?.name === 'string' ? entry.name.trim() : '';
+      if (!owner || !repo) continue;
+      const key = `${owner}/${repo}`.toLowerCase();
+      if (seenRepos.has(key)) continue;
+      seenRepos.add(key);
+      repos.push({ owner, repo });
+      if (repos.length >= DISCOVER_REST_MAX_REPOS) {
+        break;
+      }
+    }
+
+    const candidates: DiscoveredPrCandidate[] = [];
+    for (let i = 0; i < repos.length; i += DISCOVER_REST_BATCH_SIZE) {
+      const batch = repos.slice(i, i + DISCOVER_REST_BATCH_SIZE);
+      const batchResults = await Promise.all(
+        batch.map(async ({ owner, repo }): Promise<DiscoveredPrCandidate | null> => {
+          try {
+            const url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/pulls/${prNumber}`;
+            const response = await this.fetchImpl(url, {
+              method: 'GET',
+              headers: this.buildHeaders(),
+            });
+            if (!response.ok) {
+              return null;
+            }
+            const data = (await response.json()) as GithubRestPullDto;
+            const resolvedPrNumber =
+              typeof data.number === 'number' &&
+              Number.isSafeInteger(data.number) &&
+              data.number > 0
+                ? data.number
+                : prNumber;
+            const title =
+              typeof data.title === 'string' ? data.title : `PR #${resolvedPrNumber}`;
+            const htmlUrl = sanitizeGithubBlobUrl(data.html_url);
+            const updatedAt =
+              typeof data.updated_at === 'string' && data.updated_at.trim().length > 0
+                ? data.updated_at.trim()
+                : undefined;
+
+            return {
+              owner,
+              repo,
+              prNumber: resolvedPrNumber,
+              title,
+              state: normalizeRestPrState(data.state, data.merged_at),
+              ...(updatedAt !== undefined ? { updatedAt } : {}),
+              ...(htmlUrl !== undefined ? { htmlUrl } : {}),
+            };
+          } catch {
+            return null;
+          }
+        })
+      );
+
+      for (const candidate of batchResults) {
+        if (candidate) {
+          candidates.push(candidate);
+        }
+      }
+    }
+
+    return candidates;
   }
 }

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Check,
   CheckCircle2,
   Copy,
@@ -9,6 +10,7 @@ import {
   EyeOff,
   FlaskConical,
   HelpCircle,
+  Info,
   KeyRound,
   Keyboard,
   Layers,
@@ -543,6 +545,23 @@ export function Options(): React.ReactElement {
     void persistPartial({ urlRules: defaults }, 'Defaults restored');
   };
 
+  const handleForgetLearnedRepo = async (hostTemplate: string) => {
+    const res = await sendRuntimeMessage({
+      type: 'FORGET_LEARNED_REPO',
+      hostTemplate,
+    });
+    if (res.ok && res.settings) {
+      setSettings(res.settings);
+      flashSaved('Host forgotten');
+      return;
+    }
+    const nextMap = { ...(settings.learnedRepoMap ?? {}) };
+    delete nextMap[hostTemplate];
+    const saved = await saveSettingsDirect({ learnedRepoMap: nextMap });
+    setSettings(saved);
+    flashSaved('Host forgotten');
+  };
+
   // ---- Section 3: Linear Integration ----
   const handleLinearSlugChange = (val: string) => {
     setLinearSlugInput(val);
@@ -615,7 +634,12 @@ export function Options(): React.ReactElement {
     if (!testUrl.trim()) {
       return null;
     }
-    const overall = matchUrlToPr(testUrl, settings.urlRules);
+    const overall = matchUrlToPr(
+      testUrl,
+      settings.urlRules,
+      undefined,
+      settings.learnedRepoMap
+    );
     const perRule = settings.urlRules.map((rule) => ({
       rule,
       result: testUrlRule(rule, testUrl),
@@ -628,7 +652,15 @@ export function Options(): React.ReactElement {
         rule.enabled && !result.matched && result.error === 'Missing default owner/repo'
     );
     return { overall, perRule, matchedRule, missingOwnerRepoHit };
-  }, [testUrl, settings.urlRules]);
+  }, [testUrl, settings.urlRules, settings.learnedRepoMap]);
+
+  const learnedHostEntries = useMemo(
+    () =>
+      Object.entries(settings.learnedRepoMap ?? {}).sort(([a], [b]) => a.localeCompare(b)),
+    [settings.learnedRepoMap]
+  );
+
+  const isGithubConnected = Boolean(settings.githubUser || settings.githubToken.trim());
 
   const linearTeamOptions = useMemo(() => {
     if (linearTeams.length > 0) {
@@ -1166,23 +1198,49 @@ export function Options(): React.ReactElement {
                       {liveMatch.overall.pr ? (
                         <div className="tester-result match">
                           <span>
-                            Matched rule:{' '}
-                            <strong>
-                              {liveMatch.matchedRule?.name ?? liveMatch.overall.matchedRuleId}
-                            </strong>
+                            {liveMatch.overall.source === 'learned' ? (
+                              <>
+                                Matched via <strong>learned host cache</strong>
+                              </>
+                            ) : (
+                              <>
+                                Matched rule:{' '}
+                                <strong>
+                                  {liveMatch.matchedRule?.name ?? liveMatch.overall.matchedRuleId}
+                                </strong>
+                              </>
+                            )}
                           </span>
                           <span className="pr-chip">
                             {liveMatch.overall.pr.owner}/{liveMatch.overall.pr.repo}#
                             {liveMatch.overall.pr.prNumber}
                           </span>
                         </div>
-                      ) : liveMatch.missingOwnerRepoHit ? (
-                        <div className="alert alert-warning">
-                          <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                      ) : liveMatch.overall.pendingDiscovery || liveMatch.missingOwnerRepoHit ? (
+                        <div className="alert alert-info">
+                          <Info size={14} style={{ flexShrink: 0 }} />
                           <span>
-                            Rule <strong>{liveMatch.missingOwnerRepoHit.rule.name}</strong> captured
-                            a PR number, but needs a <strong>Default Owner</strong> and{' '}
-                            <strong>Default Repo</strong> below.
+                            {(() => {
+                              const prNum =
+                                liveMatch.overall.pendingDiscovery?.prNumber ??
+                                liveMatch.missingOwnerRepoHit?.result.capturedPrNumber;
+                              const capturedLabel =
+                                prNum !== undefined ? `Captured PR #${prNum}` : 'Captured a PR number';
+                              return isGithubConnected ? (
+                                <>
+                                  <strong>{capturedLabel}</strong> — Calque will auto-discover the
+                                  repository from your GitHub PRs on first visit and cache this
+                                  preview host locally. (Or set a Default Owner &amp; Repo below to
+                                  override.)
+                                </>
+                              ) : (
+                                <>
+                                  <strong>{capturedLabel}</strong> — connect GitHub above to
+                                  auto-discover repositories automatically, or set a Default Owner
+                                  &amp; Repo below.
+                                </>
+                              );
+                            })()}
                           </span>
                         </div>
                       ) : (
@@ -1300,6 +1358,59 @@ export function Options(): React.ReactElement {
                     </AnimatePresence>
                   )}
                 </div>
+
+                {/* Learned Preview Hosts Cache */}
+                {learnedHostEntries.length > 0 && (
+                  <div className="settings-block subtle">
+                    <div className="learned-hosts-head">
+                      <div className="learned-hosts-title">
+                        <span>Learned preview hosts</span>
+                        <span className="learned-hosts-count">{learnedHostEntries.length}</span>
+                      </div>
+                    </div>
+                    <div className="learned-hosts-desc">
+                      Cached locally after auto-discovery or manual linking. Future PRs on these
+                      hosts resolve instantly.
+                    </div>
+                    <div className="learned-hosts-list">
+                      <AnimatePresence initial={false}>
+                        {learnedHostEntries.map(([hostTemplate, entry]) => (
+                          <motion.div
+                            key={hostTemplate}
+                            layout
+                            initial={{ opacity: 0, y: 4 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0, y: -4 }}
+                            transition={{ duration: 0.16, ease: EASE_OUT }}
+                            className="learned-host-row"
+                          >
+                            <div className="learned-host-main">
+                              <span className="learned-host-template" title={hostTemplate}>
+                                {hostTemplate}
+                              </span>
+                              <span className="learned-host-arrow" aria-hidden="true">
+                                <ArrowRight size={12} />
+                              </span>
+                              <span className="learned-repo-badge">
+                                {entry.owner}/{entry.repo}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-quiet-forget"
+                              onClick={() => void handleForgetLearnedRepo(hostTemplate)}
+                              aria-label={`Forget learned host ${hostTemplate}`}
+                              title={`Forget ${hostTemplate}`}
+                            >
+                              <Trash2 size={12} />
+                              <span>Forget</span>
+                            </button>
+                          </motion.div>
+                        ))}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                )}
               </div>
             </section>
 

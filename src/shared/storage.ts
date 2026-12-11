@@ -1,4 +1,11 @@
-import { DEFAULT_SETTINGS, type ExtensionSettings, type PinThread, type PrRef } from './types';
+import {
+  DEFAULT_SETTINGS,
+  type ExtensionSettings,
+  type LearnedRepoEntry,
+  type PinThread,
+  type PrRef,
+} from './types';
+import { isValidRepoSegment } from './url-matcher';
 
 const STORAGE_PREFIX = 'pinpr:';
 const SETTINGS_KEY = `${STORAGE_PREFIX}settings`;
@@ -94,6 +101,32 @@ function pendingPinsKey(pr: PrRef): string {
   return `${STORAGE_PREFIX}pending:${pr.isDemo ? 'demo:' : ''}${pr.owner}/${pr.repo}#${pr.prNumber}`;
 }
 
+function sanitizeLearnedRepoMap(raw: unknown): Record<string, LearnedRepoEntry> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+
+  const sanitized: Record<string, LearnedRepoEntry> = {};
+  for (const [rawKey, value] of Object.entries(raw as Record<string, unknown>)) {
+    const key = rawKey.trim();
+    if (!key || !value || typeof value !== 'object') {
+      continue;
+    }
+    const candidate = value as Partial<Record<keyof LearnedRepoEntry, unknown>>;
+    const owner = typeof candidate.owner === 'string' ? candidate.owner.trim() : '';
+    const repo = typeof candidate.repo === 'string' ? candidate.repo.trim() : '';
+    const learnedAt = typeof candidate.learnedAt === 'string' ? candidate.learnedAt.trim() : '';
+    if (!owner || !repo || !learnedAt) {
+      continue;
+    }
+    if (!isValidRepoSegment(owner) || !isValidRepoSegment(repo)) {
+      continue;
+    }
+    sanitized[key] = { owner, repo, learnedAt };
+  }
+  return sanitized;
+}
+
 export async function getSettings(): Promise<ExtensionSettings> {
   const stored = await readKey<Partial<ExtensionSettings>>(SETTINGS_KEY);
   if (!stored || typeof stored !== 'object') {
@@ -101,6 +134,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
       ...DEFAULT_SETTINGS,
       urlRules: [...DEFAULT_SETTINGS.urlRules],
       manualPrMap: { ...DEFAULT_SETTINGS.manualPrMap },
+      learnedRepoMap: { ...DEFAULT_SETTINGS.learnedRepoMap },
     };
   }
 
@@ -131,6 +165,7 @@ export async function getSettings(): Promise<ExtensionSettings> {
       stored.manualPrMap && typeof stored.manualPrMap === 'object'
         ? { ...stored.manualPrMap }
         : { ...DEFAULT_SETTINGS.manualPrMap },
+    learnedRepoMap: sanitizeLearnedRepoMap(stored.learnedRepoMap),
     pollIntervalMs:
       typeof stored.pollIntervalMs === 'number' && stored.pollIntervalMs > 0
         ? stored.pollIntervalMs
@@ -168,6 +203,10 @@ export function saveSettings(
     const next: ExtensionSettings = {
       ...current,
       ...partial,
+      learnedRepoMap:
+        partial.learnedRepoMap !== undefined
+          ? sanitizeLearnedRepoMap(partial.learnedRepoMap)
+          : current.learnedRepoMap,
       reviewMode:
         partial.reviewMode === 'instant' || partial.reviewMode === 'batch'
           ? partial.reviewMode
@@ -185,6 +224,44 @@ export function saveSettings(
   const nextOp = settingsWriteQueue.then(run, run);
   settingsWriteQueue = nextOp.catch(() => undefined);
   return nextOp;
+}
+
+export function saveLearnedRepo(
+  hostTemplate: string,
+  owner: string,
+  repo: string
+): Promise<ExtensionSettings> {
+  const cleanTemplate = hostTemplate.trim();
+  const cleanOwner = owner.trim();
+  const cleanRepo = repo.trim();
+  if (!cleanTemplate || !isValidRepoSegment(cleanOwner) || !isValidRepoSegment(cleanRepo)) {
+    return getSettings();
+  }
+  return saveSettings((current) => ({
+    learnedRepoMap: {
+      ...current.learnedRepoMap,
+      [cleanTemplate]: {
+        owner: cleanOwner,
+        repo: cleanRepo,
+        learnedAt: new Date().toISOString(),
+      },
+    },
+  }));
+}
+
+export function forgetLearnedRepo(hostTemplate: string): Promise<ExtensionSettings> {
+  const cleanTemplate = hostTemplate.trim();
+  if (!cleanTemplate) {
+    return getSettings();
+  }
+  return saveSettings((current) => {
+    if (!(cleanTemplate in current.learnedRepoMap)) {
+      return {};
+    }
+    const nextMap = { ...current.learnedRepoMap };
+    delete nextMap[cleanTemplate];
+    return { learnedRepoMap: nextMap };
+  });
 }
 
 export async function getDemoPins(pr: PrRef): Promise<PinThread[]> {

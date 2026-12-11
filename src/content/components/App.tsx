@@ -701,7 +701,7 @@ const AppInner: React.FC<AppProps> = ({
   const [syncStatus, setSyncStatus] = useState<SyncState['status']>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | undefined>(undefined);
   const [syncError, setSyncError] = useState<string | undefined>(undefined);
-  const [_matchSource, setMatchSource] = useState<SyncState['matchSource']>(initialMatchSource);
+  const [matchSource, setMatchSource] = useState<SyncState['matchSource']>(initialMatchSource);
 
   // UI & interaction state
   const [mode, setMode] = useState<OverlayMode>('idle');
@@ -1297,7 +1297,13 @@ const AppInner: React.FC<AppProps> = ({
         setPendingPins(markAsPending(message.pendingPins));
       } else if (message.type === 'SET_MANUAL_PR' && message.origin === window.location.origin) {
         setPr(message.pr);
-        setMatchSource(message.pr ? 'manual' : 'none');
+        setMatchSource(message.pr ? (message.pr.isDemo ? 'demo' : 'manual') : 'none');
+      } else if (
+        message.type === 'CONFIRM_LEARNED_REPO' &&
+        (!message.origin || message.origin === window.location.origin)
+      ) {
+        setPr(message.pr);
+        setMatchSource('learned');
       }
     };
 
@@ -3684,6 +3690,7 @@ const AppInner: React.FC<AppProps> = ({
         type: 'SET_MANUAL_PR',
         origin: window.location.origin,
         pr: nextPr,
+        url: window.location.href,
       });
     }
 
@@ -4101,6 +4108,38 @@ const AppInner: React.FC<AppProps> = ({
                       ? `Demo PR #${pr.prNumber}`
                       : `${pr.owner}/${pr.repo}#${pr.prNumber}`
                     : 'Link GitHub Pull Request'}
+                  {pr &&
+                    !pr.isDemo &&
+                    (matchSource === 'learned' ||
+                      matchSource === 'discovered' ||
+                      matchSource === 'rule' ||
+                      matchSource === 'manual') && (
+                      <span
+                        style={{
+                          fontSize: 10,
+                          fontWeight: 500,
+                          padding: '1px 6px',
+                          borderRadius: 5,
+                          backgroundColor:
+                            matchSource === 'learned' || matchSource === 'discovered'
+                              ? 'var(--pinpr-sky-soft)'
+                              : 'var(--pinpr-surface-2)',
+                          color:
+                            matchSource === 'learned' || matchSource === 'discovered'
+                              ? 'var(--pinpr-sky)'
+                              : 'var(--pinpr-text-muted)',
+                          border: '1px solid var(--pinpr-border)',
+                        }}
+                      >
+                        {matchSource === 'learned'
+                          ? 'Auto-cached'
+                          : matchSource === 'discovered'
+                            ? 'Auto-found'
+                            : matchSource === 'rule'
+                              ? 'Rule'
+                              : 'Manual'}
+                      </span>
+                    )}
                 </span>
                 <button
                   type="button"

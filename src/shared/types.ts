@@ -289,6 +289,22 @@ export interface DeviceFlowStartResult {
   interval: number;
 }
 
+export interface LearnedRepoEntry {
+  owner: string;
+  repo: string;
+  learnedAt: string;
+}
+
+export interface DiscoveredPrCandidate {
+  owner: string;
+  repo: string;
+  prNumber: number;
+  title: string;
+  state: 'OPEN' | 'MERGED' | 'CLOSED';
+  updatedAt?: string;
+  htmlUrl?: string;
+}
+
 export interface ExtensionSettings {
   githubToken: string;
   githubUser?: GithubUser;
@@ -311,6 +327,8 @@ export interface ExtensionSettings {
   urlRules: UrlRule[];
   /** Per-origin manual PR overrides (`https://my-preview.app` -> PrRef). */
   manualPrMap: Record<string, PrRef>;
+  /** Learned preview host template -> owner/repo cache (e.g. `pr-<pr>.preview.example.com` -> acme/web). */
+  learnedRepoMap: Record<string, LearnedRepoEntry>;
   /** Polling interval in ms when tab is visible (default 8000). */
   pollIntervalMs: number;
   /** Active persona name in Demo mode (`Designer` or `Developer`). */
@@ -384,8 +402,8 @@ export interface SyncState {
   lastSyncedAt?: string;
   error?: string;
   rateLimitRemaining?: number;
-  /** True when matched via rule vs manual override vs demo. */
-  matchSource?: 'rule' | 'manual' | 'demo' | 'none';
+  /** True when matched via rule vs learned host cache vs discovered vs manual override vs demo. */
+  matchSource?: 'rule' | 'learned' | 'discovered' | 'manual' | 'demo' | 'none';
 }
 
 export interface SubmitReviewBatchResult {
@@ -406,7 +424,9 @@ export type RuntimeMessage =
   | { type: 'CREATE_LINEAR_ISSUE'; pr: PrRef; pin: PinThread; teamId?: string }
   | { type: 'FETCH_PR_FILES'; pr: PrRef; force?: boolean }
   | { type: 'RESOLVE_PR_FOR_URL'; url: string }
-  | { type: 'SET_MANUAL_PR'; origin: string; pr: PrRef | null }
+  | { type: 'SET_MANUAL_PR'; origin: string; pr: PrRef | null; url?: string }
+  | { type: 'CONFIRM_LEARNED_REPO'; hostTemplate: string; pr: PrRef; origin?: string }
+  | { type: 'FORGET_LEARNED_REPO'; hostTemplate: string }
   | { type: 'SYNC_NOW'; pr: PrRef; force?: boolean }
   | { type: 'CREATE_PIN'; pr: PrRef; pin: Omit<PinThread, 'githubCommentId' | 'githubCommentUrl'> }
   | { type: 'REPLY_PIN'; pr: PrRef; pinId: string; githubCommentId?: number; reply: PinReply }
@@ -475,6 +495,7 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   linearWorkspaceSlug: '',
   urlRules: DEFAULT_URL_RULES,
   manualPrMap: {},
+  learnedRepoMap: {},
   pollIntervalMs: 8000,
   demoPersona: 'Designer',
   autoActivate: true,

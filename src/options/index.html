@@ -846,6 +846,12 @@
         border: 1px solid var(--warning-border);
       }
 
+      .alert-info {
+        background-color: var(--info-bg);
+        color: var(--info-text);
+        border: 1px solid var(--info-border);
+      }
+
       /* Device Flow Card */
       .device-code-card {
         background-color: var(--bg-surface-subtle);
@@ -1017,6 +1023,113 @@
         font-size: 12.5px;
         color: var(--text-muted);
         text-align: center;
+      }
+
+      /* Learned Preview Hosts Subsection */
+      .learned-hosts-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .learned-hosts-title {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--text-primary);
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .learned-hosts-count {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 11px;
+        font-weight: 500;
+        color: var(--text-muted);
+        background-color: var(--bg-surface);
+        border: 1px solid var(--border);
+        padding: 0 6px;
+        border-radius: 999px;
+        line-height: 18px;
+      }
+
+      .learned-hosts-desc {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        line-height: 1.45;
+      }
+
+      .learned-hosts-list {
+        display: flex;
+        flex-direction: column;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background-color: var(--bg-surface);
+        overflow: hidden;
+      }
+
+      .learned-host-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 8px 11px;
+      }
+
+      .learned-host-row + .learned-host-row {
+        border-top: 1px solid var(--border-subtle);
+      }
+
+      .learned-host-main {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        flex: 1;
+        flex-wrap: wrap;
+      }
+
+      .learned-host-template {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        color: var(--text-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 100%;
+      }
+
+      .learned-host-arrow {
+        color: var(--text-muted);
+        flex-shrink: 0;
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .learned-repo-badge {
+        font-family: var(--font-mono);
+        font-variant-numeric: tabular-nums;
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background-color: var(--bg-surface-subtle);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+        white-space: nowrap;
+      }
+
+      .btn-quiet-forget {
+        background-color: transparent;
+        color: var(--text-muted);
+        border-color: transparent;
+        height: 26px;
+        padding: 0 8px;
+        font-size: 11.5px;
+        flex-shrink: 0;
       }
 
       /* Minimalist T3 Code Switch */
@@ -1229,6 +1342,11 @@
           flex-direction: column;
           align-items: stretch;
         }
+
+        .learned-host-row {
+          flex-wrap: wrap;
+          gap: 8px;
+        }
       }
 
       /* Pointer-gated hover states */
@@ -1260,6 +1378,12 @@
 
         .btn-danger:hover:not(:disabled) {
           background-color: var(--error-bg);
+        }
+
+        .btn-quiet-forget:hover:not(:disabled) {
+          color: var(--error-text);
+          background-color: var(--error-bg);
+          border-color: var(--error-border);
         }
 
         .segmented button:hover:not(.active) {

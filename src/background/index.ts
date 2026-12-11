@@ -2,14 +2,22 @@ import { startDevReload } from '../dev/dev-reload-worker';
 import { sanitizeDrawing } from '../shared/protocol';
 import {
   clearPendingPins,
+  forgetLearnedRepo,
   getSettings,
   loadPendingPins,
   removePendingPin,
+  saveLearnedRepo,
   saveSettings,
   upsertPendingPin,
 } from '../shared/storage';
-import type { ExtensionSettings, PinThread, RuntimeMessage } from '../shared/types';
-import { matchUrlToPr } from '../shared/url-matcher';
+import type { ExtensionSettings, PinThread, PrRef, RuntimeMessage } from '../shared/types';
+import {
+  extractPreviewHostTemplate,
+  isValidRepoSegment,
+  matchUrlToPr,
+  rankPrCandidates,
+  type RankedPrCandidatesResult,
+} from '../shared/url-matcher';
 import { pollGithubDeviceFlow, startGithubDeviceFlow } from './device-flow';
 import { GithubApiError, GithubClient } from './github-client';
 import { createLinearIssueFromPin, listLinearTeams } from './linear-client';
@@ -25,6 +33,47 @@ if (typeof chrome !== 'undefined' && chrome.storage?.local?.setAccessLevel) {
 }
 
 const syncEngine = new SyncEngine();
+
+const DISCOVERY_MISS_TTL_MS = 60_000;
+const inFlightDiscoveries = new Map<string, Promise<RankedPrCandidatesResult>>();
+const discoveryMissCache = new Map<string, number>();
+
+export function clearDiscoveryCaches(): void {
+  inFlightDiscoveries.clear();
+  discoveryMissCache.clear();
+}
+
+function clearMissCacheForHostTemplate(hostTemplate: string): void {
+  const prefix = `${hostTemplate}#`;
+  for (const key of discoveryMissCache.keys()) {
+    if (key.startsWith(prefix)) {
+      discoveryMissCache.delete(key);
+    }
+  }
+}
+
+async function notifyTabsForOrigin(origin: string, payload: RuntimeMessage): Promise<void> {
+  if (typeof chrome === 'undefined' || !chrome.tabs?.query || !chrome.tabs?.sendMessage) {
+    return;
+  }
+  try {
+    const tabs = await chrome.tabs.query({});
+    await Promise.allSettled(
+      tabs
+        .filter((tab): tab is chrome.tabs.Tab & { id: number; url: string } => {
+          if (typeof tab.id !== 'number' || typeof tab.url !== 'string') return false;
+          try {
+            return new URL(tab.url).origin === origin;
+          } catch {
+            return false;
+          }
+        })
+        .map((tab) => chrome.tabs.sendMessage(tab.id, payload).catch(() => undefined))
+    );
+  } catch {
+    // Ignore tab notification failures
+  }
+}
 
 const CONTENT_ALLOWED_SETTING_KEYS = new Set<string>([
   'soundNotifications',
@@ -122,6 +171,7 @@ export async function handleRuntimeMessage(
       });
       if (tokenChanged) {
         syncEngine.clearCache();
+        discoveryMissCache.clear();
       }
       return { ok: true, settings };
     }
@@ -166,6 +216,7 @@ export async function handleRuntimeMessage(
           githubUser: user,
         });
         syncEngine.clearCache();
+        discoveryMissCache.clear();
         return { ok: true, status: 'authorized', user, settings };
       }
       return { ok: true, ...result };
@@ -242,42 +293,236 @@ export async function handleRuntimeMessage(
 
     case 'RESOLVE_PR_FOR_URL': {
       const settings = await getSettings();
-      const match = matchUrlToPr(message.url, settings.urlRules, settings.manualPrMap);
+      const match = matchUrlToPr(
+        message.url,
+        settings.urlRules,
+        settings.manualPrMap,
+        settings.learnedRepoMap
+      );
+
+      if (match.pr) {
+        return {
+          ok: true,
+          pr: match.pr,
+          source: match.source,
+          ...(match.matchedRuleId !== undefined ? { matchedRuleId: match.matchedRuleId } : {}),
+          ...(match.hostTemplate !== undefined ? { hostTemplate: match.hostTemplate } : {}),
+          autoActivate: settings.autoActivate,
+        };
+      }
+
+      if (match.pendingDiscovery) {
+        const { prNumber, hostTemplate, matchedRuleId } = match.pendingDiscovery;
+        const token = settings.githubToken.trim();
+        if (!token) {
+          return {
+            ok: true,
+            pr: null,
+            source: 'none',
+            matchedRuleId,
+            hostTemplate,
+            prNumber,
+            autoActivate: settings.autoActivate,
+          };
+        }
+
+        const cacheKey = `${hostTemplate}#${prNumber}`;
+        const missedAt = discoveryMissCache.get(cacheKey);
+        if (missedAt !== undefined && Date.now() - missedAt < DISCOVERY_MISS_TTL_MS) {
+          return {
+            ok: true,
+            pr: null,
+            source: 'none',
+            matchedRuleId,
+            hostTemplate,
+            prNumber,
+            autoActivate: settings.autoActivate,
+          };
+        }
+
+        let pending = inFlightDiscoveries.get(cacheKey);
+        if (!pending) {
+          const client = new GithubClient(token);
+          pending = client
+            .discoverPrByNumber(prNumber)
+            .then((candidates) => rankPrCandidates(candidates, message.url))
+            .finally(() => {
+              inFlightDiscoveries.delete(cacheKey);
+            });
+          inFlightDiscoveries.set(cacheKey, pending);
+        }
+
+        let outcome: RankedPrCandidatesResult;
+        try {
+          outcome = await pending;
+        } catch {
+          return {
+            ok: true,
+            pr: null,
+            source: 'none',
+            matchedRuleId,
+            hostTemplate,
+            prNumber,
+            autoActivate: settings.autoActivate,
+          };
+        }
+
+        if (outcome.best && !outcome.ambiguous) {
+          discoveryMissCache.delete(cacheKey);
+          await saveLearnedRepo(hostTemplate, outcome.best.owner, outcome.best.repo);
+          return {
+            ok: true,
+            pr: {
+              owner: outcome.best.owner,
+              repo: outcome.best.repo,
+              prNumber,
+            },
+            source: 'discovered',
+            matchedRuleId,
+            hostTemplate,
+            autoActivate: settings.autoActivate,
+          };
+        }
+
+        if (outcome.ambiguous && outcome.ranked.length > 0) {
+          return {
+            ok: true,
+            pr: null,
+            source: 'ambiguous',
+            matchedRuleId,
+            hostTemplate,
+            prNumber,
+            candidates: outcome.ranked.slice(0, 6),
+            autoActivate: settings.autoActivate,
+          };
+        }
+
+        discoveryMissCache.set(cacheKey, Date.now());
+        return {
+          ok: true,
+          pr: null,
+          source: 'none',
+          matchedRuleId,
+          hostTemplate,
+          prNumber,
+          autoActivate: settings.autoActivate,
+        };
+      }
+
       return { ok: true, ...match, autoActivate: settings.autoActivate };
     }
 
     case 'SET_MANUAL_PR': {
+      let learnedTemplateToClear: string | null = null;
       const updated = await saveSettings((current) => {
         const nextManualPrMap = { ...current.manualPrMap };
         if (message.pr === null) {
           delete nextManualPrMap[message.origin];
-        } else {
-          nextManualPrMap[message.origin] = message.pr;
+          return { manualPrMap: nextManualPrMap };
         }
+
+        nextManualPrMap[message.origin] = message.pr;
+
+        if (!message.pr.isDemo && typeof message.url === 'string' && message.url.trim().length > 0) {
+          const owner = message.pr.owner.trim();
+          const repo = message.pr.repo.trim();
+          if (isValidRepoSegment(owner) && isValidRepoSegment(repo)) {
+            const ruleMatch = matchUrlToPr(message.url, current.urlRules);
+            let learnedTemplate: string | null = ruleMatch.pendingDiscovery?.hostTemplate ?? null;
+            if (!learnedTemplate) {
+              const extracted = extractPreviewHostTemplate(message.url, message.pr.prNumber);
+              if (extracted && extracted.includes('<pr>')) {
+                learnedTemplate = extracted;
+              }
+            }
+            if (learnedTemplate) {
+              learnedTemplateToClear = learnedTemplate;
+              return {
+                manualPrMap: nextManualPrMap,
+                learnedRepoMap: {
+                  ...current.learnedRepoMap,
+                  [learnedTemplate]: {
+                    owner,
+                    repo,
+                    learnedAt: new Date().toISOString(),
+                  },
+                },
+              };
+            }
+          }
+        }
+
         return { manualPrMap: nextManualPrMap };
       });
-      if (typeof chrome !== 'undefined' && chrome.tabs?.query && chrome.tabs?.sendMessage) {
-        try {
-          const tabs = await chrome.tabs.query({});
-          await Promise.allSettled(
-            tabs
-              .filter((tab): tab is chrome.tabs.Tab & { id: number; url: string } => {
-                if (typeof tab.id !== 'number' || typeof tab.url !== 'string') return false;
-                try {
-                  return new URL(tab.url).origin === message.origin;
-                } catch {
-                  return false;
-                }
-              })
-              .map((tab) => chrome.tabs.sendMessage(tab.id, message).catch(() => undefined))
-          );
-        } catch {
-          // Ignore tab notification failures
-        }
+
+      if (learnedTemplateToClear) {
+        clearMissCacheForHostTemplate(learnedTemplateToClear);
       }
+
+      await notifyTabsForOrigin(message.origin, message);
       return {
         ok: true,
         settings: isExtensionPage ? updated : redactSettingsForContent(updated),
+      };
+    }
+
+    case 'CONFIRM_LEARNED_REPO': {
+      const hostTemplate =
+        typeof message.hostTemplate === 'string' ? message.hostTemplate.trim() : '';
+      if (!hostTemplate) {
+        return { ok: false, error: 'Invalid host template.' };
+      }
+      if (!message.pr || typeof message.pr !== 'object' || message.pr.isDemo) {
+        return { ok: false, error: 'Invalid PR reference.' };
+      }
+      const owner = typeof message.pr.owner === 'string' ? message.pr.owner.trim() : '';
+      const repo = typeof message.pr.repo === 'string' ? message.pr.repo.trim() : '';
+      const prNumber = message.pr.prNumber;
+      if (
+        !isValidRepoSegment(owner) ||
+        !isValidRepoSegment(repo) ||
+        !Number.isSafeInteger(prNumber) ||
+        prNumber <= 0
+      ) {
+        return { ok: false, error: 'Invalid owner, repo, or PR number.' };
+      }
+
+      const normalizedPr: PrRef = { owner, repo, prNumber };
+      const updated = await saveLearnedRepo(hostTemplate, owner, repo);
+      clearMissCacheForHostTemplate(hostTemplate);
+
+      if (typeof message.origin === 'string' && message.origin.trim().length > 0) {
+        await notifyTabsForOrigin(message.origin.trim(), {
+          type: 'SET_MANUAL_PR',
+          origin: message.origin.trim(),
+          pr: normalizedPr,
+        });
+      }
+
+      return {
+        ok: true,
+        settings: isExtensionPage ? updated : redactSettingsForContent(updated),
+        pr: normalizedPr,
+      };
+    }
+
+    case 'FORGET_LEARNED_REPO': {
+      if (!isExtensionPage) {
+        return {
+          ok: false,
+          error: 'FORGET_LEARNED_REPO is only allowed from Calque extension pages.',
+        };
+      }
+      const hostTemplate =
+        typeof message.hostTemplate === 'string' ? message.hostTemplate.trim() : '';
+      if (!hostTemplate) {
+        return { ok: false, error: 'Invalid host template.' };
+      }
+      const updated = await forgetLearnedRepo(hostTemplate);
+      clearMissCacheForHostTemplate(hostTemplate);
+      return {
+        ok: true,
+        settings: updated,
       };
     }
 

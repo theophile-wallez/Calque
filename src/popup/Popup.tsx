@@ -14,7 +14,12 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import type { ExtensionSettings, PrRef, RuntimeMessage } from '../shared/types';
+import type {
+  DiscoveredPrCandidate,
+  ExtensionSettings,
+  PrRef,
+  RuntimeMessage,
+} from '../shared/types';
 import { DEFAULT_SETTINGS } from '../shared/types';
 import { parsePrInput } from '../shared/url-matcher';
 
@@ -23,12 +28,39 @@ const PILL_SPRING = { type: 'spring', duration: 0.26, bounce: 0.08 } as const;
 const PERSONAS = ['Designer', 'Developer'] as const;
 const APP_VERSION = typeof __PINPR_VERSION__ !== 'undefined' ? __PINPR_VERSION__ : '0.2.0';
 
+type PopupMatchSource =
+  | 'rule'
+  | 'learned'
+  | 'discovered'
+  | 'manual'
+  | 'ambiguous'
+  | 'demo'
+  | 'none';
+
+const SOURCE_LABELS: Record<Exclude<PopupMatchSource, 'none'>, string> = {
+  learned: 'Auto-cached',
+  discovered: 'Auto-found',
+  rule: 'Rule',
+  manual: 'Manual',
+  ambiguous: 'Choose repo',
+  demo: 'Demo',
+};
+
+interface AmbiguousMatchState {
+  hostTemplate: string;
+  prNumber: number;
+  candidates: DiscoveredPrCandidate[];
+}
+
 interface RuntimeOkResponse {
   ok: true;
   settings?: ExtensionSettings;
   pr?: PrRef | null;
-  source?: 'rule' | 'manual' | 'none';
+  source?: 'rule' | 'learned' | 'discovered' | 'manual' | 'ambiguous' | 'none';
   matchedRuleId?: string;
+  hostTemplate?: string;
+  prNumber?: number;
+  candidates?: DiscoveredPrCandidate[];
 }
 
 interface RuntimeErrResponse {
@@ -77,7 +109,8 @@ export function Popup(): React.ReactElement {
   const [tabUrl, setTabUrl] = useState<string>('');
   const [tabOrigin, setTabOrigin] = useState<string | null>(null);
   const [matchedPr, setMatchedPr] = useState<PrRef | null>(null);
-  const [matchSource, setMatchSource] = useState<'rule' | 'manual' | 'demo' | 'none'>('none');
+  const [matchSource, setMatchSource] = useState<PopupMatchSource>('none');
+  const [ambiguousMatch, setAmbiguousMatch] = useState<AmbiguousMatchState | null>(null);
   const [prInput, setPrInput] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
@@ -107,8 +140,22 @@ export function Popup(): React.ReactElement {
         setMatchedPr(pr);
         if (pr?.isDemo) {
           setMatchSource('demo');
+          setAmbiguousMatch(null);
+        } else if (
+          resolveRes.source === 'ambiguous' &&
+          resolveRes.hostTemplate &&
+          Array.isArray(resolveRes.candidates) &&
+          resolveRes.candidates.length > 0
+        ) {
+          setMatchSource('ambiguous');
+          setAmbiguousMatch({
+            hostTemplate: resolveRes.hostTemplate,
+            prNumber: resolveRes.prNumber ?? resolveRes.candidates[0]!.prNumber,
+            candidates: resolveRes.candidates,
+          });
         } else {
           setMatchSource(resolveRes.source ?? 'none');
+          setAmbiguousMatch(null);
         }
         if (pr && !pr.isDemo) {
           setPrInput(formatPrRef(pr));
@@ -153,6 +200,7 @@ export function Popup(): React.ReactElement {
         type: 'SET_MANUAL_PR',
         origin: tabOrigin,
         pr: parsed,
+        ...(tabUrl ? { url: tabUrl } : {}),
       });
       if (!res.ok) {
         setErrorMsg(res.error);
@@ -161,8 +209,44 @@ export function Popup(): React.ReactElement {
       if (res.settings) setSettings(res.settings);
       setMatchedPr(parsed);
       setMatchSource('manual');
+      setAmbiguousMatch(null);
       setPrInput(formatPrRef(parsed));
       setInfoMsg(`Linked ${formatPrRef(parsed)} to this origin`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmCandidate = async (candidate: DiscoveredPrCandidate) => {
+    if (!ambiguousMatch) return;
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    const targetPr: PrRef = {
+      owner: candidate.owner,
+      repo: candidate.repo,
+      prNumber: candidate.prNumber,
+    };
+
+    setBusy(true);
+    try {
+      const res = await sendRuntimeMessage({
+        type: 'CONFIRM_LEARNED_REPO',
+        hostTemplate: ambiguousMatch.hostTemplate,
+        pr: targetPr,
+        ...(tabOrigin ? { origin: tabOrigin } : {}),
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      if (res.settings) setSettings(res.settings);
+      const confirmedPr = res.pr ?? targetPr;
+      setMatchedPr(confirmedPr);
+      setMatchSource('learned');
+      setAmbiguousMatch(null);
+      setPrInput(formatPrRef(confirmedPr));
+      setInfoMsg(`Linked ${formatPrRef(confirmedPr)} & cached host`);
     } finally {
       setBusy(false);
     }
@@ -223,6 +307,7 @@ export function Popup(): React.ReactElement {
       if (res.settings) setSettings(res.settings);
       setMatchedPr(demoPr);
       setMatchSource('demo');
+      setAmbiguousMatch(null);
       setInfoMsg('Demo Sandbox active (demo/preview#42)');
     } finally {
       setBusy(false);
@@ -373,39 +458,83 @@ export function Popup(): React.ReactElement {
         <section className="card">
           <div className="card-label">
             <span>Active tab</span>
-            {matchSource !== 'none' && <span className="source-tag">{matchSource}</span>}
+            {matchSource !== 'none' && (
+              <span
+                className={`source-tag ${
+                  matchSource === 'learned' ||
+                  matchSource === 'discovered' ||
+                  matchSource === 'ambiguous'
+                    ? 'auto'
+                    : ''
+                }`}
+              >
+                {SOURCE_LABELS[matchSource]}
+              </span>
+            )}
           </div>
 
           <div className="url-pill" title={tabUrl || 'No active tab URL'}>
             {tabUrl || 'No active tab detected'}
           </div>
 
-          <div className="pr-status-row">
-            {matchedPr ? (
-              <span
-                className={`pr-badge ${matchedPr.isDemo ? 'demo' : ''}`}
-                title={formatPrRef(matchedPr)}
-              >
-                <GitPullRequest size={12} />
-                <span>{formatPrRef(matchedPr)}</span>
-              </span>
-            ) : (
-              <span className="pr-badge none">No PR matched</span>
-            )}
+          {matchSource === 'ambiguous' && ambiguousMatch ? (
+            <div className="candidate-picker" role="region" aria-label="Choose matching repository">
+              <div className="candidate-picker-head">
+                <span>Choose repository for PR #{ambiguousMatch.prNumber}</span>
+              </div>
+              <div className="candidate-list">
+                {ambiguousMatch.candidates.map((candidate) => (
+                  <button
+                    key={`${candidate.owner}/${candidate.repo}#${candidate.prNumber}`}
+                    type="button"
+                    className="candidate-btn"
+                    disabled={busy}
+                    onClick={() => void handleConfirmCandidate(candidate)}
+                    title={`${candidate.owner}/${candidate.repo}#${candidate.prNumber} — ${candidate.title}`}
+                  >
+                    <span className="candidate-top">
+                      <span className="candidate-repo">
+                        {candidate.owner}/{candidate.repo}
+                      </span>
+                      <span
+                        className={`candidate-state ${candidate.state === 'OPEN' ? 'open' : ''}`}
+                      >
+                        {candidate.state}
+                      </span>
+                    </span>
+                    {candidate.title && <span className="candidate-title">{candidate.title}</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="pr-status-row">
+              {matchedPr ? (
+                <span
+                  className={`pr-badge ${matchedPr.isDemo ? 'demo' : ''}`}
+                  title={formatPrRef(matchedPr)}
+                >
+                  <GitPullRequest size={12} />
+                  <span>{formatPrRef(matchedPr)}</span>
+                </span>
+              ) : (
+                <span className="pr-badge none">No PR matched</span>
+              )}
 
-            {hasManualOverride && (
-              <button
-                type="button"
-                className="btn btn-danger-ghost"
-                onClick={() => void handleUnlinkPr()}
-                disabled={busy}
-                title="Unlink manual PR override for this origin"
-              >
-                <Unlink size={12} />
-                <span>Unlink</span>
-              </button>
-            )}
-          </div>
+              {hasManualOverride && (
+                <button
+                  type="button"
+                  className="btn btn-danger-ghost"
+                  onClick={() => void handleUnlinkPr()}
+                  disabled={busy}
+                  title="Unlink manual PR override for this origin"
+                >
+                  <Unlink size={12} />
+                  <span>Unlink</span>
+                </button>
+              )}
+            </div>
+          )}
         </section>
 
         {/* Quick Manual PR Linker */}
