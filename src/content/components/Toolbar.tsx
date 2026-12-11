@@ -1,0 +1,613 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Activity,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Gauge,
+  GitPullRequest,
+  GripVertical,
+  Inbox,
+  MapPinPlus,
+  Snowflake,
+  UserRound,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { PrRef, SyncState } from '../../shared/types';
+import type { SlowMoRate } from '../main-world';
+
+export type OverlayMode = 'idle' | 'pin' | 'inspect' | 'recording';
+
+export interface ToolbarProps {
+  mode: OverlayMode;
+  frozen: boolean;
+  timeScale: SlowMoRate;
+  inboxOpen: boolean;
+  pinsVisible: boolean;
+  openPinsCount: number;
+  fixedPinsCount?: number;
+  soundNotifications: boolean;
+  pr: PrRef | null;
+  syncStatus: SyncState['status'];
+  demoPersona: 'Designer' | 'Developer';
+  onTogglePinMode: () => void;
+  onToggleFreeze: () => void;
+  onToggleSlowMo: () => void;
+  onToggleRecordMotion: () => void;
+  onToggleInspect: () => void;
+  onToggleInbox: () => void;
+  onTogglePinsVisible: () => void;
+  onToggleSound: () => void;
+  onClickPrPill: () => void;
+  onToggleDemoPersona: () => void;
+}
+
+type ExclusiveModeTool = 'pin' | 'inspect' | 'recording';
+type ToolTipId = ExclusiveModeTool | 'freeze' | 'slowmo' | 'inbox' | 'visibility' | 'sound' | 'pr' | 'persona';
+
+const TOOLTIP_OPEN_DELAY_MS = 360;
+const TOOLTIP_COOLDOWN_MS = 250;
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
+const ACTIVE_PILL_TRANSITION = { type: 'spring' as const, duration: 0.3, bounce: 0.12 };
+const INDEPENDENT_PILL_TRANSITION = { duration: 0.16, ease: EASE_OUT };
+const TAP_TRANSITION = { duration: 0.12, ease: EASE_OUT };
+
+export const Toolbar: React.FC<ToolbarProps> = React.memo(({
+  mode,
+  frozen,
+  timeScale,
+  inboxOpen,
+  pinsVisible,
+  openPinsCount,
+  fixedPinsCount = 0,
+  soundNotifications,
+  pr,
+  syncStatus,
+  demoPersona,
+  onTogglePinMode,
+  onToggleFreeze,
+  onToggleSlowMo,
+  onToggleRecordMotion,
+  onToggleInspect,
+  onToggleInbox,
+  onTogglePinsVisible,
+  onToggleSound,
+  onClickPrPill,
+  onToggleDemoPersona,
+}) => {
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragStateRef = useRef<{
+    dragging: boolean;
+    offsetX: number;
+    offsetY: number;
+  }>({ dragging: false, offsetX: 0, offsetY: 0 });
+
+  // Emil Kowalski instant-subsequent tooltip state
+  const [hoveredToolId, setHoveredToolId] = useState<ToolTipId | null>(null);
+  const [openTooltipId, setOpenTooltipId] = useState<ToolTipId | null>(null);
+  const [tooltipWarm, setTooltipWarm] = useState(false);
+  const [instantSwitch, setInstantSwitch] = useState(false);
+  const tooltipWarmRef = useRef(false);
+  const openTimerRef = useRef<number | null>(null);
+  const cooldownTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (openTimerRef.current !== null) window.clearTimeout(openTimerRef.current);
+      if (cooldownTimerRef.current !== null) window.clearTimeout(cooldownTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!dragStateRef.current.dragging) return;
+      const el = barRef.current;
+      const w = el?.offsetWidth ?? 460;
+      const h = el?.offsetHeight ?? 44;
+      const margin = 8;
+      const nextX = Math.max(
+        margin,
+        Math.min(e.clientX - dragStateRef.current.offsetX, window.innerWidth - w - margin)
+      );
+      const nextY = Math.max(
+        margin,
+        Math.min(e.clientY - dragStateRef.current.offsetY, window.innerHeight - h - margin)
+      );
+      setPos({ x: nextX, y: nextY });
+    };
+
+    const onUp = () => {
+      if (!dragStateRef.current.dragging) return;
+      dragStateRef.current.dragging = false;
+      setDragging(false);
+    };
+
+    const onResize = () => {
+      setPos((prev) => {
+        if (!prev) return null;
+        const el = barRef.current;
+        const w = el?.offsetWidth ?? 460;
+        const h = el?.offsetHeight ?? 44;
+        return {
+          x: Math.max(8, Math.min(prev.x, window.innerWidth - w - 8)),
+          y: Math.max(8, Math.min(prev.y, window.innerHeight - h - 8)),
+        };
+      });
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  const clearOpenTimer = () => {
+    if (openTimerRef.current !== null) {
+      window.clearTimeout(openTimerRef.current);
+      openTimerRef.current = null;
+    }
+  };
+
+  const clearCooldownTimer = () => {
+    if (cooldownTimerRef.current !== null) {
+      window.clearTimeout(cooldownTimerRef.current);
+      cooldownTimerRef.current = null;
+    }
+  };
+
+  const handleToolEnter = (id: ToolTipId) => {
+    if (dragStateRef.current.dragging) return;
+    clearCooldownTimer();
+    clearOpenTimer();
+    setHoveredToolId(id);
+
+    if (tooltipWarmRef.current) {
+      setInstantSwitch(true);
+      setOpenTooltipId(id);
+      return;
+    }
+
+    setInstantSwitch(false);
+    openTimerRef.current = window.setTimeout(() => {
+      openTimerRef.current = null;
+      tooltipWarmRef.current = true;
+      setTooltipWarm(true);
+      setInstantSwitch(false);
+      setOpenTooltipId(id);
+    }, TOOLTIP_OPEN_DELAY_MS);
+  };
+
+  const handleToolLeave = (id: ToolTipId) => {
+    clearOpenTimer();
+    setHoveredToolId((prev) => (prev === id ? null : prev));
+    setOpenTooltipId((prev) => (prev === id ? null : prev));
+  };
+
+  const handleToolbarMouseLeave = () => {
+    clearOpenTimer();
+    setHoveredToolId(null);
+    setOpenTooltipId(null);
+    clearCooldownTimer();
+    cooldownTimerRef.current = window.setTimeout(() => {
+      cooldownTimerRef.current = null;
+      tooltipWarmRef.current = false;
+      setTooltipWarm(false);
+      setInstantSwitch(false);
+    }, TOOLTIP_COOLDOWN_MS);
+  };
+
+  const handleGripPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const el = barRef.current;
+    if (!el) return;
+    clearOpenTimer();
+    setHoveredToolId(null);
+    setOpenTooltipId(null);
+
+    const rect = el.getBoundingClientRect();
+    dragStateRef.current = {
+      dragging: true,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+    };
+    setPos({ x: rect.left, y: rect.top });
+    setDragging(true);
+  };
+
+  const shellStyle: React.CSSProperties = pos
+    ? { left: 0, top: 0, transform: `translate3d(${pos.x}px, ${pos.y}px, 0)` }
+    : { left: '50%', bottom: 16, transform: 'translateX(-50%)' };
+
+  const tooltipBelow = Boolean(pos && pos.y < 56);
+
+  const prLabel = pr
+    ? pr.isDemo
+      ? `Demo #${pr.prNumber}`
+      : `#${pr.prNumber}`
+    : 'Link PR';
+
+  const statusDotClass = `pinpr-status-dot pinpr-status-dot--${syncStatus}`;
+
+  const isSlowMo = timeScale !== 1;
+
+  // Shared layoutId is strictly scoped to the 3 mutually exclusive overlay modes
+  const activeModeTool: ExclusiveModeTool | null =
+    mode === 'recording'
+      ? 'recording'
+      : mode === 'pin'
+        ? 'pin'
+        : mode === 'inspect'
+          ? 'inspect'
+          : null;
+
+  const renderModeActivePill = (
+    tool: ExclusiveModeTool,
+    variant: 'accent' | 'sky' | 'recording'
+  ) => {
+    if (activeModeTool !== tool) return null;
+    return (
+      <motion.span
+        layoutId="pinpr-toolbar-active"
+        className={`pinpr-tool-active-bg pinpr-tool-active-bg--${variant}`}
+        style={{ borderRadius: 10 }}
+        transition={ACTIVE_PILL_TRANSITION}
+      />
+    );
+  };
+
+  const renderIndependentPill = (
+    keyName: string,
+    active: boolean,
+    variant: 'accent' | 'sky' | 'amber'
+  ) => (
+    <AnimatePresence>
+      {active && (
+        <motion.span
+          key={keyName}
+          className={`pinpr-tool-active-bg pinpr-tool-active-bg--${variant}`}
+          style={{ borderRadius: 10 }}
+          initial={{ opacity: 0, scale: 0.9 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={{ opacity: 0, scale: 0.9 }}
+          transition={INDEPENDENT_PILL_TRANSITION}
+        />
+      )}
+    </AnimatePresence>
+  );
+
+  const renderTooltip = (id: ToolTipId, label: string, shortcut?: string) => {
+    const isVisible = !dragging && openTooltipId === id && hoveredToolId === id;
+    return (
+      <AnimatePresence>
+        {isVisible && (
+          <div
+            key={id}
+            className={`pinpr-tooltip-anchor${tooltipBelow ? ' pinpr-tooltip-anchor--below' : ''}`}
+            role="tooltip"
+          >
+            <motion.div
+              className="pinpr-tooltip-pop"
+              initial={
+                instantSwitch
+                  ? { opacity: 1, y: 0, scale: 1 }
+                  : { opacity: 0, y: tooltipBelow ? -4 : 4, scale: 0.96 }
+              }
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={
+                tooltipWarm
+                  ? { opacity: 0, transition: { duration: 0 } }
+                  : {
+                      opacity: 0,
+                      y: tooltipBelow ? -3 : 3,
+                      scale: 0.97,
+                      transition: { duration: 0.09, ease: EASE_OUT },
+                    }
+              }
+              transition={
+                instantSwitch
+                  ? { duration: 0 }
+                  : { duration: 0.125, ease: EASE_OUT }
+              }
+              style={{ transformOrigin: tooltipBelow ? 'top center' : 'bottom center' }}
+            >
+              <span>{label}</span>
+              {shortcut && <kbd className="pinpr-kbd">{shortcut}</kbd>}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    );
+  };
+
+  const inboxAriaLabel =
+    openPinsCount > 0 || fixedPinsCount > 0
+      ? `PR Inbox (${openPinsCount} open, ${fixedPinsCount} fixed)`
+      : 'PR Inbox';
+
+  const prTooltipLabel = pr
+    ? `${pr.owner}/${pr.repo}#${pr.prNumber} · ${syncStatus}`
+    : 'Link a GitHub PR';
+
+  return (
+    <div className="pinpr-toolbar-shell" style={shellStyle}>
+      <motion.div
+        ref={barRef}
+        className={`pinpr-toolbar ${dragging ? 'pinpr-toolbar--dragging' : ''}`}
+        initial={{ opacity: 0, y: 14, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: dragging ? 1.018 : 1 }}
+        transition={{ type: 'spring', duration: 0.42, bounce: 0.14 }}
+        style={{ borderRadius: 9999 }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onMouseLeave={handleToolbarMouseLeave}
+      >
+        {/* Drag grip handle */}
+        <div
+          className="pinpr-toolbar-grip"
+          onPointerDown={handleGripPointerDown}
+          role="presentation"
+          aria-label="Drag toolbar"
+        >
+          <GripVertical size={14} />
+        </div>
+
+        {/* Pin Mode (C) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            mode === 'pin' ? 'pinpr-tool-btn--active pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onTogglePinMode}
+          onMouseEnter={() => handleToolEnter('pin')}
+          onMouseLeave={() => handleToolLeave('pin')}
+          onFocus={() => handleToolEnter('pin')}
+          onBlur={() => handleToolLeave('pin')}
+          aria-label="Pin element (C)"
+          aria-pressed={mode === 'pin'}
+        >
+          {renderModeActivePill('pin', 'accent')}
+          <span className="pinpr-tool-btn-inner">
+            <MapPinPlus size={15} />
+          </span>
+          {renderTooltip('pin', 'Pin element', 'C')}
+        </motion.button>
+
+        {/* Freeze UI (Alt+F) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            frozen ? 'pinpr-tool-btn--sky pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleFreeze}
+          onMouseEnter={() => handleToolEnter('freeze')}
+          onMouseLeave={() => handleToolLeave('freeze')}
+          onFocus={() => handleToolEnter('freeze')}
+          onBlur={() => handleToolLeave('freeze')}
+          aria-label={frozen ? 'Unfreeze UI (Alt+F)' : 'Freeze hover and menus (Alt+F)'}
+          aria-pressed={frozen}
+        >
+          {renderIndependentPill('pill-freeze', frozen, 'sky')}
+          <span className="pinpr-tool-btn-inner">
+            <Snowflake size={15} />
+          </span>
+          {renderTooltip('freeze', frozen ? 'Unfreeze UI' : 'Freeze hover / menus', 'Alt+F')}
+        </motion.button>
+
+        {/* Slow Motion Time Dilation (S) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            isSlowMo ? 'pinpr-tool-btn--amber pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleSlowMo}
+          onMouseEnter={() => handleToolEnter('slowmo')}
+          onMouseLeave={() => handleToolLeave('slowmo')}
+          onFocus={() => handleToolEnter('slowmo')}
+          onBlur={() => handleToolLeave('slowmo')}
+          aria-label={
+            isSlowMo
+              ? `Slow motion active (${timeScale}x) — press S to reset`
+              : 'Slow down page animations (S)'
+          }
+          aria-pressed={isSlowMo}
+        >
+          {renderIndependentPill('pill-slowmo', isSlowMo, 'amber')}
+          <span className="pinpr-tool-btn-inner">
+            <Gauge size={15} />
+            {isSlowMo && (
+              <span className="pinpr-tool-badge pinpr-tool-badge--amber">
+                {timeScale}×
+              </span>
+            )}
+          </span>
+          {renderTooltip(
+            'slowmo',
+            isSlowMo ? `Slow motion (${timeScale}×) · Shift+S cycle` : 'Slow-mo animations',
+            'S'
+          )}
+        </motion.button>
+
+        {/* Record Motion (R) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            mode === 'recording' ? 'pinpr-tool-btn--recording pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleRecordMotion}
+          onMouseEnter={() => handleToolEnter('recording')}
+          onMouseLeave={() => handleToolLeave('recording')}
+          onFocus={() => handleToolEnter('recording')}
+          onBlur={() => handleToolLeave('recording')}
+          aria-label={
+            mode === 'recording' ? 'Stop motion capture (R)' : 'Record motion clip (R)'
+          }
+          aria-pressed={mode === 'recording'}
+        >
+          {renderModeActivePill('recording', 'recording')}
+          <span className="pinpr-tool-btn-inner">
+            <Activity size={15} />
+          </span>
+          {renderTooltip(
+            'recording',
+            mode === 'recording' ? 'Stop motion capture' : 'Record motion clip',
+            'R'
+          )}
+        </motion.button>
+
+        {/* Inspect Styles (I) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            mode === 'inspect' ? 'pinpr-tool-btn--sky pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleInspect}
+          onMouseEnter={() => handleToolEnter('inspect')}
+          onMouseLeave={() => handleToolLeave('inspect')}
+          onFocus={() => handleToolEnter('inspect')}
+          onBlur={() => handleToolLeave('inspect')}
+          aria-label="Design inspector (I)"
+          aria-pressed={mode === 'inspect'}
+        >
+          {renderModeActivePill('inspect', 'sky')}
+          <span className="pinpr-tool-btn-inner">
+            <Crosshair size={15} />
+          </span>
+          {renderTooltip('inspect', 'Design inspector', 'I')}
+        </motion.button>
+
+        {/* Inbox Drawer (B) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            inboxOpen ? 'pinpr-tool-btn--active pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleInbox}
+          onMouseEnter={() => handleToolEnter('inbox')}
+          onMouseLeave={() => handleToolLeave('inbox')}
+          onFocus={() => handleToolEnter('inbox')}
+          onBlur={() => handleToolLeave('inbox')}
+          aria-label={inboxAriaLabel}
+          aria-pressed={inboxOpen}
+        >
+          {renderIndependentPill('pill-inbox', inboxOpen, 'accent')}
+          <span className="pinpr-tool-btn-inner">
+            <Inbox size={15} />
+            {openPinsCount > 0 && (
+              <span className="pinpr-tool-badge">{openPinsCount}</span>
+            )}
+            {fixedPinsCount > 0 && (
+              <span className="pinpr-tool-badge pinpr-tool-badge--violet">
+                {fixedPinsCount}
+              </span>
+            )}
+          </span>
+          {renderTooltip('inbox', 'PR Inbox', 'B')}
+        </motion.button>
+
+        {/* Hide/Show Markers (H) */}
+        <motion.button
+          type="button"
+          className="pinpr-tool-btn"
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onTogglePinsVisible}
+          onMouseEnter={() => handleToolEnter('visibility')}
+          onMouseLeave={() => handleToolLeave('visibility')}
+          onFocus={() => handleToolEnter('visibility')}
+          onBlur={() => handleToolLeave('visibility')}
+          aria-label={pinsVisible ? 'Hide pins (H)' : 'Show pins (H)'}
+          aria-pressed={!pinsVisible}
+        >
+          <span className="pinpr-tool-btn-inner">
+            {pinsVisible ? <Eye size={15} /> : <EyeOff size={15} />}
+          </span>
+          {renderTooltip('visibility', pinsVisible ? 'Hide pins' : 'Show pins', 'H')}
+        </motion.button>
+
+        {/* Sound Notifications Mute/Unmute */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${!soundNotifications ? 'pinpr-tool-btn--muted' : ''}`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleSound}
+          onMouseEnter={() => handleToolEnter('sound')}
+          onMouseLeave={() => handleToolLeave('sound')}
+          onFocus={() => handleToolEnter('sound')}
+          onBlur={() => handleToolLeave('sound')}
+          aria-label={soundNotifications ? 'Mute sound alerts' : 'Enable sound alerts'}
+          aria-pressed={soundNotifications}
+        >
+          <span className="pinpr-tool-btn-inner">
+            {soundNotifications ? <Volume2 size={14} /> : <VolumeX size={14} />}
+          </span>
+          {renderTooltip(
+            'sound',
+            soundNotifications ? 'Sound alerts on' : 'Sound alerts muted'
+          )}
+        </motion.button>
+
+        <div className="pinpr-toolbar-divider" />
+
+        {/* PR Sync Pill */}
+        <button
+          type="button"
+          className="pinpr-pr-pill"
+          onClick={onClickPrPill}
+          onMouseEnter={() => handleToolEnter('pr')}
+          onMouseLeave={() => handleToolLeave('pr')}
+          onFocus={() => handleToolEnter('pr')}
+          onBlur={() => handleToolLeave('pr')}
+          aria-label={prTooltipLabel}
+        >
+          <span className={statusDotClass} />
+          <GitPullRequest size={13} style={{ color: 'var(--pinpr-text-muted)' }} />
+          <span>{prLabel}</span>
+          {renderTooltip('pr', prTooltipLabel)}
+        </button>
+
+        {/* Demo Persona Switcher */}
+        {pr?.isDemo && (
+          <button
+            type="button"
+            className="pinpr-persona-pill"
+            onClick={onToggleDemoPersona}
+            onMouseEnter={() => handleToolEnter('persona')}
+            onMouseLeave={() => handleToolLeave('persona')}
+            onFocus={() => handleToolEnter('persona')}
+            onBlur={() => handleToolLeave('persona')}
+            aria-label={`Switch demo persona (currently ${demoPersona})`}
+          >
+            <UserRound size={12} />
+            <span>{demoPersona === 'Designer' ? 'Designer' : 'Dev'}</span>
+            {renderTooltip('persona', 'Switch persona · Designer ↔ Dev')}
+          </button>
+        )}
+      </motion.div>
+    </div>
+  );
+});
+
+Toolbar.displayName = 'Toolbar';

@@ -1,0 +1,761 @@
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Activity,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Zap,
+} from 'lucide-react';
+import type { MotionBoxSample, MotionClip, MotionPointerSample } from '../../shared/types';
+
+export interface MotionPlayerProps {
+  clip: MotionClip;
+  compact?: boolean;
+}
+
+const SPEEDS = [0.25, 0.5, 1] as const;
+type PlaybackSpeed = (typeof SPEEDS)[number];
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function getRawPerfNow(): number {
+  if (typeof window !== 'undefined') {
+    const raw = (window as unknown as Record<string, unknown>).__PINPR_RAW_PERF_NOW__;
+    if (typeof raw === 'function') {
+      return (raw as () => number)();
+    }
+  }
+  return performance.now();
+}
+
+function requestRawRaf(cb: FrameRequestCallback): number {
+  if (typeof window !== 'undefined') {
+    const raw = (window as unknown as Record<string, unknown>).__PINPR_RAW_RAF__;
+    if (typeof raw === 'function') {
+      return (raw as (fn: FrameRequestCallback) => number)(cb);
+    }
+  }
+  return window.requestAnimationFrame(cb);
+}
+
+function cancelRawRaf(id: number): void {
+  if (typeof window !== 'undefined') {
+    const raw = (window as unknown as Record<string, unknown>).__PINPR_RAW_CANCEL_RAF__;
+    if (typeof raw === 'function') {
+      (raw as (rafId: number) => void)(id);
+      return;
+    }
+  }
+  window.cancelAnimationFrame(id);
+}
+
+interface FrameBarItem {
+  start: number;
+  end: number;
+  delta: number;
+}
+
+interface FrameBarsLayerProps {
+  items: FrameBarItem[];
+  totalMs: number;
+  mutationBursts: Array<{ t: number; count: number }>;
+  chartW: number;
+  chartH: number;
+  maxMs: number;
+  ref60Y: number;
+}
+
+const FrameBarsLayer: React.FC<FrameBarsLayerProps> = React.memo(
+  ({ items, totalMs, mutationBursts, chartW, chartH, maxMs, ref60Y }) => (
+    <>
+      {/* Mutation burst markers along top */}
+      {mutationBursts.map((b, idx) => {
+        const x = clamp((b.t / totalMs) * chartW, 1, chartW - 1);
+        return (
+          <line
+            key={`mut-${idx}`}
+            x1={x}
+            y1={0}
+            x2={x}
+            y2={6}
+            stroke="#F59E0B"
+            strokeWidth="1.5"
+            opacity="0.85"
+          />
+        );
+      })}
+
+      {/* Static frame bars */}
+      {items.map((item, idx) => {
+        const x = (item.start / totalMs) * chartW;
+        const w = Math.max(1.2, ((item.end - item.start) / totalMs) * chartW - 0.6);
+        const barH = clamp((item.delta / maxMs) * (chartH - 8), 2, chartH - 6);
+        const color =
+          item.delta > 25 ? '#EF4444' : item.delta > 18 ? '#F59E0B' : '#10B981';
+        return (
+          <rect
+            key={idx}
+            x={x}
+            y={chartH - barH}
+            width={w}
+            height={barH}
+            rx="0.8"
+            fill={color}
+            opacity={0.72}
+          />
+        );
+      })}
+
+      {/* 16.6ms (60fps) dashed reference line */}
+      <line
+        x1={0}
+        y1={ref60Y}
+        x2={chartW}
+        y2={ref60Y}
+        stroke="rgba(255,255,255,0.35)"
+        strokeWidth="1"
+        strokeDasharray="3 3"
+      />
+    </>
+  )
+);
+FrameBarsLayer.displayName = 'FrameBarsLayer';
+
+function interpolatePointer(
+  samples: MotionPointerSample[],
+  t: number
+): MotionPointerSample | null {
+  if (samples.length === 0) return null;
+  const first = samples[0];
+  if (!first) return null;
+  if (t <= first.t) return first;
+  const last = samples[samples.length - 1];
+  if (!last) return first;
+  if (t >= last.t) return last;
+
+  for (let i = 1; i < samples.length; i++) {
+    const prev = samples[i - 1];
+    const curr = samples[i];
+    if (!prev || !curr) continue;
+    if (t <= curr.t) {
+      const span = curr.t - prev.t;
+      const ratio = span > 0 ? clamp((t - prev.t) / span, 0, 1) : 0;
+      return {
+        t,
+        x: prev.x + (curr.x - prev.x) * ratio,
+        y: prev.y + (curr.y - prev.y) * ratio,
+      };
+    }
+  }
+  return last;
+}
+
+function interpolateBox(
+  boxes: MotionBoxSample[] | undefined,
+  t: number
+): MotionBoxSample | null {
+  if (!boxes || boxes.length === 0) return null;
+  const first = boxes[0];
+  if (!first) return null;
+  if (t <= first.t) return first;
+  const last = boxes[boxes.length - 1];
+  if (!last) return first;
+  if (t >= last.t) return last;
+
+  for (let i = 1; i < boxes.length; i++) {
+    const prev = boxes[i - 1];
+    const curr = boxes[i];
+    if (!prev || !curr) continue;
+    if (t <= curr.t) {
+      const span = curr.t - prev.t;
+      const ratio = span > 0 ? clamp((t - prev.t) / span, 0, 1) : 0;
+      return {
+        t,
+        x: prev.x + (curr.x - prev.x) * ratio,
+        y: prev.y + (curr.y - prev.y) * ratio,
+        w: prev.w + (curr.w - prev.w) * ratio,
+        h: prev.h + (curr.h - prev.h) * ratio,
+        opacity: prev.opacity + (curr.opacity - prev.opacity) * ratio,
+      };
+    }
+  }
+  return last;
+}
+
+export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = false }) => {
+  const durationMs = Math.max(clip.durationMs, 1);
+  const [playing, setPlaying] = useState(false);
+  const [speedIdx, setSpeedIdx] = useState<number>(2); // 1x default
+  const [currentTime, setCurrentTime] = useState(0);
+  const chartRef = useRef<HTMLDivElement | null>(null);
+  const scrubbingRef = useRef(false);
+  const uniqueId = useId();
+  const safeId = uniqueId.replace(/:/g, '');
+  const speedLayoutId = `pinpr-motion-speed-${safeId}`;
+  const gridPatternId = `pinpr-stage-grid-${safeId}`;
+
+  const speed: PlaybackSpeed = SPEEDS[speedIdx] ?? 1;
+
+  // Compute cumulative end-time of each frame for frame-accurate stepping & bar layout
+  const frameTimeline = useMemo(() => {
+    const deltas = clip.frameDeltas;
+    const items: Array<{ start: number; end: number; delta: number }> = [];
+    let acc = 0;
+    for (const d of deltas) {
+      const safe = Math.max(1, d);
+      items.push({ start: acc, end: acc + safe, delta: safe });
+      acc += safe;
+    }
+    return {
+      items,
+      totalMs: Math.max(acc, durationMs),
+      maxDelta: Math.max(36, ...deltas, 16.6),
+    };
+  }, [clip.frameDeltas, durationMs]);
+
+  const activeFrameIndex = useMemo(() => {
+    const items = frameTimeline.items;
+    if (items.length === 0) return 0;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item && currentTime <= item.end) return i;
+    }
+    return items.length - 1;
+  }, [frameTimeline.items, currentTime]);
+
+  const activeFrameDelta = frameTimeline.items[activeFrameIndex]?.delta ?? 0;
+
+  // Reset when clip changes
+  useEffect(() => {
+    setPlaying(false);
+    setCurrentTime(0);
+  }, [clip]);
+
+  // Playback loop (uses unscaled raw rAF & perf.now so Slow-Mo never slows MotionPlayer)
+  useEffect(() => {
+    if (!playing) return;
+    let rafId = 0;
+    let lastTs = getRawPerfNow();
+
+    const tick = () => {
+      const now = getRawPerfNow();
+      const dt = Math.max(0, now - lastTs) * speed;
+      lastTs = now;
+      setCurrentTime((prev) => {
+        const next = prev + dt;
+        if (next >= frameTimeline.totalMs) {
+          return 0; // loop smoothly
+        }
+        return next;
+      });
+      rafId = requestRawRaf(tick);
+    };
+
+    rafId = requestRawRaf(tick);
+    return () => cancelRawRaf(rafId);
+  }, [playing, speed, frameTimeline.totalMs]);
+
+  const seekFromClientX = useCallback(
+    (clientX: number) => {
+      const el = chartRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
+      setCurrentTime(ratio * frameTimeline.totalMs);
+    },
+    [frameTimeline.totalMs]
+  );
+
+  const stepFrame = (dir: -1 | 1) => {
+    setPlaying(false);
+    const items = frameTimeline.items;
+    if (items.length === 0) return;
+    const nextIdx = clamp(activeFrameIndex + dir, 0, items.length - 1);
+    const target = items[nextIdx];
+    if (target) {
+      setCurrentTime((target.start + target.end) / 2);
+    }
+  };
+
+  // Stage geometry
+  const vpW = Math.max(1, clip.viewport.width);
+  const vpH = Math.max(1, clip.viewport.height);
+  const stageAspect = clamp(vpW / vpH, 1.1, 2.2);
+  const stageW = 320;
+  const stageH = Math.round(stageW / stageAspect);
+
+  const currentPointer = useMemo(
+    () => interpolatePointer(clip.pointer, currentTime),
+    [clip.pointer, currentTime]
+  );
+  const currentBox = useMemo(
+    () => interpolateBox(clip.trackedBoxes, currentTime),
+    [clip.trackedBoxes, currentTime]
+  );
+
+  const activeClicks = useMemo(
+    () =>
+      clip.pointer.filter(
+        (p) => p.click && currentTime >= p.t && currentTime - p.t <= 360
+      ),
+    [clip.pointer, currentTime]
+  );
+
+  const activeBurst = useMemo(() => {
+    let best: { t: number; count: number; age: number } | null = null;
+    for (const b of clip.mutationBursts) {
+      const age = currentTime - b.t;
+      if (age >= 0 && age <= 240) {
+        if (!best || age < best.age) {
+          best = { ...b, age };
+        }
+      }
+    }
+    return best;
+  }, [clip.mutationBursts, currentTime]);
+
+  const fullTrailPath = useMemo(() => {
+    if (clip.pointer.length < 2) return '';
+    return clip.pointer
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${(p.x * stageW).toFixed(1)} ${(p.y * stageH).toFixed(1)}`)
+      .join(' ');
+  }, [clip.pointer, stageW, stageH]);
+
+  const activeTrailPath = useMemo(() => {
+    const pts = clip.pointer.filter((p) => p.t <= currentTime);
+    if (currentPointer) pts.push(currentPointer);
+    if (pts.length < 2) return '';
+    return pts
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${(p.x * stageW).toFixed(1)} ${(p.y * stageH).toFixed(1)}`)
+      .join(' ');
+  }, [clip.pointer, currentTime, currentPointer, stageW, stageH]);
+
+  // Chart calculations
+  const chartW = 340;
+  const chartH = 62;
+  const maxMs = Math.min(Math.max(frameTimeline.maxDelta * 1.12, 34), 120);
+  const ref60Y = chartH - clamp((16.67 / maxMs) * (chartH - 6), 2, chartH - 4);
+  const playheadX = clamp((currentTime / frameTimeline.totalMs) * chartW, 0, chartW);
+
+  const droppedClass =
+    clip.droppedFrames === 0
+      ? 'pinpr-metric-val--ok'
+      : clip.droppedFrames <= 3
+        ? 'pinpr-metric-val--warn'
+        : 'pinpr-metric-val--bad';
+
+  const avgFpsClass =
+    clip.avgFps >= 55
+      ? 'pinpr-metric-val--ok'
+      : clip.avgFps >= 40
+        ? 'pinpr-metric-val--warn'
+        : 'pinpr-metric-val--bad';
+
+  const deltaColor =
+    activeFrameDelta > 25 ? '#EF4444' : activeFrameDelta > 18 ? '#F59E0B' : '#10B981';
+
+  return (
+    <div className="pinpr-motion">
+      {/* Metrics strip */}
+      <div className="pinpr-motion-metrics">
+        <div className="pinpr-metric-tile">
+          <span className="pinpr-metric-label">Avg / Min</span>
+          <span
+            className={`pinpr-metric-val ${avgFpsClass}`}
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {Math.round(clip.avgFps)}/{Math.round(clip.minFps)} fps
+          </span>
+        </div>
+        <div className="pinpr-metric-tile">
+          <span className="pinpr-metric-label">Jank &gt;25ms</span>
+          <span
+            className={`pinpr-metric-val ${droppedClass}`}
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {clip.droppedFrames} {clip.droppedFrames === 1 ? 'fr' : 'frs'}
+          </span>
+        </div>
+        <div className="pinpr-metric-tile">
+          <span className="pinpr-metric-label">Worst Frame</span>
+          <span
+            className={`pinpr-metric-val ${
+              clip.maxFrameMs > 25
+                ? 'pinpr-metric-val--bad'
+                : clip.maxFrameMs > 18
+                  ? 'pinpr-metric-val--warn'
+                  : 'pinpr-metric-val--ok'
+            }`}
+            style={{ fontVariantNumeric: 'tabular-nums' }}
+          >
+            {clip.maxFrameMs.toFixed(1)}ms
+          </span>
+        </div>
+        <div className="pinpr-metric-tile">
+          <span className="pinpr-metric-label">Duration</span>
+          <span className="pinpr-metric-val" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {(clip.durationMs / 1000).toFixed(2)}s
+          </span>
+        </div>
+      </div>
+
+      {/* Mini-Viewport Playback Stage */}
+      {!compact && (
+        <div
+          className="pinpr-motion-stage"
+          style={{ aspectRatio: `${stageW} / ${stageH}` }}
+        >
+          <svg
+            viewBox={`0 0 ${stageW} ${stageH}`}
+            style={{ width: '100%', height: '100%', display: 'block' }}
+          >
+            {/* Subtle viewport grid */}
+            <defs>
+              <pattern id={gridPatternId} width="20" height="20" patternUnits="userSpaceOnUse">
+                <path
+                  d="M 20 0 L 0 0 0 20"
+                  fill="none"
+                  stroke="rgba(255,255,255,0.035)"
+                  strokeWidth="1"
+                />
+              </pattern>
+            </defs>
+            <rect width={stageW} height={stageH} fill={`url(#${gridPatternId})`} />
+
+            {/* Full faint pointer path */}
+            {fullTrailPath && (
+              <path
+                d={fullTrailPath}
+                fill="none"
+                stroke="rgba(255,255,255,0.14)"
+                strokeWidth="1.25"
+                strokeDasharray="3 3"
+              />
+            )}
+
+            {/* Tracked element bounding box */}
+            {currentBox && (
+              <g opacity={clamp(currentBox.opacity, 0.12, 1)}>
+                <rect
+                  x={(currentBox.x / vpW) * stageW}
+                  y={(currentBox.y / vpH) * stageH}
+                  width={Math.max(4, (currentBox.w / vpW) * stageW)}
+                  height={Math.max(4, (currentBox.h / vpH) * stageH)}
+                  rx="3"
+                  fill="rgba(56, 189, 248, 0.16)"
+                  stroke="#38BDF8"
+                  strokeWidth="1.4"
+                />
+              </g>
+            )}
+
+            {/* Active played pointer trail */}
+            {activeTrailPath && (
+              <path
+                d={activeTrailPath}
+                fill="none"
+                stroke="#FA520F"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+
+            {/* Click ripples */}
+            {activeClicks.map((c, idx) => {
+              const progress = clamp((currentTime - c.t) / 360, 0, 1);
+              return (
+                <circle
+                  key={`${c.t}-${idx}`}
+                  cx={c.x * stageW}
+                  cy={c.y * stageH}
+                  r={4 + progress * 14}
+                  fill="none"
+                  stroke="#FA520F"
+                  strokeWidth="1.8"
+                  opacity={1 - progress}
+                />
+              );
+            })}
+
+            {/* Live pointer dot */}
+            {currentPointer && (
+              <g>
+                <circle
+                  cx={currentPointer.x * stageW}
+                  cy={currentPointer.y * stageH}
+                  r="4.5"
+                  fill="#FA520F"
+                  stroke="#ffffff"
+                  strokeWidth="1.5"
+                />
+              </g>
+            )}
+
+            {/* Mutation burst edge pulse */}
+            {activeBurst && (
+              <rect
+                x="1"
+                y="1"
+                width={stageW - 2}
+                height={stageH - 2}
+                rx="6"
+                fill="none"
+                stroke="#F59E0B"
+                strokeWidth="2"
+                opacity={clamp(1 - activeBurst.age / 240, 0.15, 0.9)}
+              />
+            )}
+          </svg>
+
+          <span className="pinpr-motion-stage-label">
+            {clip.trackedLabel ? `Track: ${clip.trackedLabel}` : `${vpW}×${vpH}`}
+          </span>
+
+          {activeBurst && (
+            <span className="pinpr-motion-burst-pill">
+              <Zap size={9} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 2 }} />
+              {activeBurst.count} DOM mut
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* Interactive Frame-Time Bar Chart */}
+      <div
+        ref={chartRef}
+        className="pinpr-motion-chart-wrap"
+        style={{ touchAction: 'none' }}
+        title="Click or drag to scrub frame-by-frame"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          scrubbingRef.current = true;
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Ignore if pointer capture is unavailable
+          }
+          setPlaying(false);
+          seekFromClientX(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (!scrubbingRef.current) return;
+          seekFromClientX(e.clientX);
+        }}
+        onPointerUp={(e) => {
+          if (!scrubbingRef.current) return;
+          scrubbingRef.current = false;
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
+        onPointerCancel={(e) => {
+          if (!scrubbingRef.current) return;
+          scrubbingRef.current = false;
+          try {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+          } catch {
+            // Ignore
+          }
+        }}
+      >
+        <svg
+          className="pinpr-motion-chart-svg"
+          viewBox={`0 0 ${chartW} ${chartH}`}
+          preserveAspectRatio="none"
+        >
+          <FrameBarsLayer
+            items={frameTimeline.items}
+            totalMs={frameTimeline.totalMs}
+            mutationBursts={clip.mutationBursts}
+            chartW={chartW}
+            chartH={chartH}
+            maxMs={maxMs}
+            ref60Y={ref60Y}
+          />
+
+          {/* Highlighted active frame bar */}
+          {(() => {
+            const activeItem = frameTimeline.items[activeFrameIndex];
+            if (!activeItem) return null;
+            const x = (activeItem.start / frameTimeline.totalMs) * chartW;
+            const w = Math.max(
+              1.2,
+              ((activeItem.end - activeItem.start) / frameTimeline.totalMs) * chartW - 0.6
+            );
+            const barH = clamp((activeItem.delta / maxMs) * (chartH - 8), 2, chartH - 6);
+            const color =
+              activeItem.delta > 25 ? '#EF4444' : activeItem.delta > 18 ? '#F59E0B' : '#10B981';
+            return (
+              <rect
+                x={x}
+                y={chartH - barH}
+                width={w}
+                height={barH}
+                rx="0.8"
+                fill={color}
+                opacity={1}
+              />
+            );
+          })()}
+
+          {/* Draggable playhead */}
+          <line
+            x1={playheadX}
+            y1={0}
+            x2={playheadX}
+            y2={chartH}
+            stroke="#ffffff"
+            strokeWidth="1.6"
+          />
+          <polygon
+            points={`${playheadX - 4},0 ${playheadX + 4},0 ${playheadX},6`}
+            fill="#ffffff"
+          />
+        </svg>
+
+        <span
+          className="pinpr-motion-chart-ref-label"
+          style={{ top: Math.max(2, ref60Y - 12) }}
+        >
+          16.6ms (60fps)
+        </span>
+      </div>
+
+      {/* Transport controls */}
+      <div className="pinpr-motion-controls" style={{ flexWrap: 'wrap' }}>
+        <div className="pinpr-motion-transport">
+          <motion.button
+            type="button"
+            className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm pinpr-motion-btn"
+            style={{ minWidth: 62 }}
+            whileTap={{ scale: 0.96 }}
+            onClick={() => setPlaying((p) => !p)}
+            title={playing ? 'Pause' : 'Play'}
+          >
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={playing ? 'pause' : 'play'}
+                initial={{ opacity: 0, scale: 0.88 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.88 }}
+                transition={{ type: 'spring', duration: 0.18, bounce: 0 }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                {playing ? <Pause size={12} /> : <Play size={12} />}
+                <span>{playing ? 'Pause' : 'Play'}</span>
+              </motion.span>
+            </AnimatePresence>
+          </motion.button>
+          <motion.button
+            type="button"
+            className="pinpr-icon-btn pinpr-motion-btn"
+            style={{ width: 24, height: 24 }}
+            whileTap={{ scale: 0.92 }}
+            onClick={() => stepFrame(-1)}
+            title="Previous frame"
+          >
+            <SkipBack size={13} />
+          </motion.button>
+          <motion.button
+            type="button"
+            className="pinpr-icon-btn pinpr-motion-btn"
+            style={{ width: 24, height: 24 }}
+            whileTap={{ scale: 0.92 }}
+            onClick={() => stepFrame(1)}
+            title="Next frame"
+          >
+            <SkipForward size={13} />
+          </motion.button>
+
+          {/* Segmented playback speed selector with shared layoutId pill */}
+          <div
+            role="group"
+            aria-label="Playback speed"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 2,
+              padding: 2,
+              borderRadius: 8,
+              background: 'var(--pinpr-surface)',
+              border: '1px solid var(--pinpr-border)',
+            }}
+          >
+            {SPEEDS.map((s, idx) => {
+              const isSelected = idx === speedIdx;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => setSpeedIdx(idx)}
+                  title={`Playback speed ${s}×`}
+                  style={{
+                    position: 'relative',
+                    height: 20,
+                    padding: '0 5px',
+                    borderRadius: 6,
+                    fontFamily: 'var(--pinpr-font-mono)',
+                    fontSize: 10,
+                    fontWeight: 600,
+                    fontVariantNumeric: 'tabular-nums',
+                    color: isSelected ? 'var(--pinpr-text)' : 'var(--pinpr-text-muted)',
+                    transition: 'color 0.12s ease',
+                  }}
+                >
+                  {isSelected && (
+                    <motion.span
+                      layoutId={speedLayoutId}
+                      style={{
+                        position: 'absolute',
+                        inset: 0,
+                        borderRadius: 6,
+                        background: 'rgba(255, 255, 255, 0.13)',
+                        boxShadow: '0 1px 3px rgba(0, 0, 0, 0.35)',
+                        pointerEvents: 'none',
+                      }}
+                      transition={{ type: 'spring', duration: 0.24, bounce: 0.1 }}
+                    />
+                  )}
+                  <span style={{ position: 'relative', zIndex: 1 }}>{s}×</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="pinpr-motion-readout" style={{ fontVariantNumeric: 'tabular-nums' }}>
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {Math.round(currentTime)}/{Math.round(frameTimeline.totalMs)}ms
+          </span>
+          <span
+            style={{
+              color: deltaColor,
+              fontWeight: 700,
+              fontVariantNumeric: 'tabular-nums',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 2,
+              minWidth: 48,
+              justifyContent: 'flex-end',
+            }}
+          >
+            <Activity size={11} />
+            {activeFrameDelta.toFixed(1)}ms
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+};

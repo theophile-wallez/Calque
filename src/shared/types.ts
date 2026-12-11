@@ -1,0 +1,361 @@
+export type PinStatus = 'open' | 'fixed' | 'resolved';
+
+export type PinCategory = 'design' | 'motion' | 'copy' | 'bug' | 'question';
+
+export type IdeScheme = 'cursor' | 'vscode' | 'zed';
+
+export interface PrRef {
+  owner: string;
+  repo: string;
+  prNumber: number;
+  /** True when operating in local Demo / Sandbox mode (stored in chrome.storage.local + BroadcastChannel). */
+  isDemo?: boolean;
+}
+
+export interface UrlRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  /**
+   * Regular expression tested against the full page URL (e.g. `https://pr-(\d+)\.preview\.example\.com`).
+   * May use named capture groups `(?<pr>\d+)`, `(?<owner>[^/]+)`, `(?<repo>[^/]+)`
+   * or a single positional capture group `(\d+)` for the PR number.
+   */
+  pattern: string;
+  /** Default owner when not captured by the regex. */
+  defaultOwner: string;
+  /** Default repo when not captured by the regex. */
+  defaultRepo: string;
+}
+
+export interface DebugSourceInfo {
+  fileName: string;
+  lineNumber?: number;
+  columnNumber?: number;
+}
+
+export interface AnchorRegion {
+  /** Normalized coordinates (0..1) relative to the anchored element's bounding box. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface ElementAnchor {
+  /** Normalized pathname + search (excluding preview origin). */
+  route: string;
+  /** Stable testing attribute (`data-testid`, `data-test`, `data-cy`). */
+  testId?: string;
+  /** Stable DOM `id` (auto-generated IDs like `:r1:` are filtered out). */
+  id?: string;
+  /** ARIA role (explicit or implicit). */
+  role?: string;
+  /** Accessible name (`aria-label` or labelledby text). */
+  ariaLabel?: string;
+  /** Shortest resilient CSS selector avoiding ephemeral hash/utility classes. */
+  cssSelector: string;
+  /** Structural XPath fallback. */
+  xpath: string;
+  /** Lowercased HTML tag name. */
+  tagName: string;
+  /** First 80 chars of normalized visible text. */
+  textSnippet?: string;
+  /** React component hierarchy inferred from Fiber tree, e.g. `MemberRow > RoleMenu > Button`. */
+  reactComponent?: string;
+  /** Source file & line inferred from React Fiber `_debugSource` when available. */
+  debugSource?: DebugSourceInfo;
+  /** Relative offset inside the anchored element's bounding rect (0..1). */
+  offsetRatio: {
+    x: number;
+    y: number;
+  };
+  /** Optional area selection rectangle for region pins (relative 0..1 to anchored element). */
+  region?: AnchorRegion;
+  /** Fallback document coordinates when element is completely detached. */
+  pageFallback?: {
+    x: number;
+    y: number;
+  };
+}
+
+export interface PinContext {
+  url: string;
+  route: string;
+  viewport: {
+    width: number;
+    height: number;
+    dpr: number;
+  };
+  colorScheme: 'light' | 'dark';
+  userAgent: string;
+  /** Optional commit SHA extracted from `<meta name="git-sha">` or similar if present on the preview. */
+  commitSha?: string;
+  /** Key computed design properties of the anchored element at pin creation time. */
+  elementStyles?: ElementStyleSnapshot;
+}
+
+export interface ElementStyleSnapshot {
+  width: number;
+  height: number;
+  fontFamily: string;
+  fontSize: string;
+  fontWeight: string;
+  lineHeight: string;
+  color: string;
+  backgroundColor: string;
+  borderRadius: string;
+  padding: string;
+  margin: string;
+  gap: string;
+  classes: string[];
+  cssVariables: Record<string, string>;
+}
+
+export type ActionStepType = 'click' | 'keydown' | 'input' | 'navigate';
+
+export interface ActionStep {
+  /** Relative timestamp in ms from first step in sequence. */
+  t: number;
+  type: ActionStepType;
+  /** Human-readable label shown in UI & PR Markdown (e.g. `Click "Assign role"`). */
+  label: string;
+  /** Resilient target locator for replay. */
+  target?: {
+    testId?: string;
+    id?: string;
+    role?: string;
+    ariaLabel?: string;
+    textSnippet?: string;
+    cssSelector: string;
+    tagName: string;
+  };
+  /** Key pressed for `keydown` (e.g. `Enter`, `Escape`, `ArrowDown`). */
+  key?: string;
+  /** Non-sensitive input value (passwords/tokens are always redacted). */
+  value?: string;
+  /** Route for `navigate` steps. */
+  route?: string;
+}
+
+export interface MotionPointerSample {
+  /** Elapsed ms from clip start. */
+  t: number;
+  /** Viewport-normalized coordinates (0..1). */
+  x: number;
+  y: number;
+  /** True on click frame. */
+  click?: boolean;
+}
+
+export interface MotionBoxSample {
+  /** Elapsed ms from clip start. */
+  t: number;
+  /** Bounding rect in viewport px. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  opacity: number;
+}
+
+export interface MotionClip {
+  /** Total clip duration in ms. */
+  durationMs: number;
+  /** Viewport size during capture. */
+  viewport: { width: number; height: number };
+  /** Average FPS across capture. */
+  avgFps: number;
+  /** Minimum instantaneous FPS observed. */
+  minFps: number;
+  /** Number of frames exceeding 25ms (< 40fps) — visible jank. */
+  droppedFrames: number;
+  /** Worst single frame duration in ms. */
+  maxFrameMs: number;
+  /** Per-frame delta durations in ms (rounded to 1 decimal). */
+  frameDeltas: number[];
+  /** Timestamps (ms) of DOM mutation bursts during capture. */
+  mutationBursts: Array<{ t: number; count: number }>;
+  /** Downsampled pointer trajectory. */
+  pointer: MotionPointerSample[];
+  /** Optional tracked element bounding box trajectory. */
+  trackedLabel?: string;
+  trackedBoxes?: MotionBoxSample[];
+}
+
+export interface PinReply {
+  id: string;
+  author: string;
+  authorAvatar?: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface LinearIssueLink {
+  identifier: string;
+  url: string;
+  title?: string;
+}
+
+export interface LinearTeam {
+  id: string;
+  key: string;
+  name: string;
+}
+
+export interface PinThread {
+  /** Unique client-generated UUID for this pin. */
+  id: string;
+  /** GitHub issue comment ID once persisted on GitHub (undefined before first save or in demo mode). */
+  githubCommentId?: number;
+  /** Direct HTML URL to the GitHub PR comment. */
+  githubCommentUrl?: string;
+  pr: PrRef;
+  status: PinStatus;
+  category: PinCategory;
+  author: string;
+  authorAvatar?: string;
+  createdAt: string;
+  updatedAt: string;
+  /** Timestamp of the latest explicit status change (`open` / `fixed` / `resolved`), independent of replies. */
+  statusUpdatedAt?: string;
+  fixedBy?: string;
+  fixedAt?: string;
+  fixedCommitSha?: string;
+  resolvedBy?: string;
+  resolvedAt?: string;
+  body: string;
+  replies: PinReply[];
+  anchor: ElementAnchor;
+  context: PinContext;
+  /** Optional interaction steps recorded right before placing the pin. */
+  replaySteps?: ActionStep[];
+  /** Optional motion/frame-timing profile attached to this pin. */
+  motionClip?: MotionClip;
+  /** Optional linked Linear issue created when moving a pin out of scope. */
+  linearIssue?: LinearIssueLink;
+}
+
+export interface GithubUser {
+  login: string;
+  name?: string;
+  avatarUrl: string;
+}
+
+export interface DeviceFlowStartResult {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export interface ExtensionSettings {
+  githubToken: string;
+  githubUser?: GithubUser;
+  /** Optional safe capability flags populated when secrets are redacted for content scripts. */
+  hasGithubToken?: boolean;
+  hasLinearApiKey?: boolean;
+  /** Optional GitHub OAuth App Client ID for Device Flow sign-in (no client secret needed). */
+  githubOAuthClientId: string;
+  /** Preferred IDE URL scheme when clicking React `_debugSource` file:line links. */
+  ideScheme: IdeScheme;
+  /** Play a subtle chime when new incoming pins or replies sync from collaborators. */
+  soundNotifications: boolean;
+  /** Optional Linear personal API key for 1-click issue creation (falls back to linear.app/new if empty). */
+  linearApiKey: string;
+  /** Default Linear team ID when creating issues via API. */
+  linearTeamId: string;
+  /** Optional Linear workspace slug for fallback URLs (e.g. `https://linear.app/<slug>/new`). */
+  linearWorkspaceSlug: string;
+  /** Custom URL -> PR mapping rules evaluated in order. */
+  urlRules: UrlRule[];
+  /** Per-origin manual PR overrides (`https://my-preview.app` -> PrRef). */
+  manualPrMap: Record<string, PrRef>;
+  /** Polling interval in ms when tab is visible (default 8000). */
+  pollIntervalMs: number;
+  /** Active persona name in Demo mode (`Designer` or `Developer`). */
+  demoPersona: 'Designer' | 'Developer';
+  /** Whether the floating toolbar is shown automatically on matched pages. */
+  autoActivate: boolean;
+}
+
+export interface SyncState {
+  pr: PrRef | null;
+  pins: PinThread[];
+  status: 'idle' | 'syncing' | 'synced' | 'error' | 'unauthenticated';
+  lastSyncedAt?: string;
+  error?: string;
+  rateLimitRemaining?: number;
+  /** True when matched via rule vs manual override vs demo. */
+  matchSource?: 'rule' | 'manual' | 'demo' | 'none';
+}
+
+export type RuntimeMessage =
+  | { type: 'GET_SETTINGS' }
+  | { type: 'SAVE_SETTINGS'; settings: Partial<ExtensionSettings> }
+  | { type: 'VERIFY_TOKEN'; token: string }
+  | { type: 'START_DEVICE_FLOW'; clientId: string }
+  | { type: 'POLL_DEVICE_FLOW'; clientId: string; deviceCode: string }
+  | { type: 'LIST_LINEAR_TEAMS'; apiKey: string }
+  | { type: 'CREATE_LINEAR_ISSUE'; pr: PrRef; pin: PinThread; teamId?: string }
+  | { type: 'RESOLVE_PR_FOR_URL'; url: string }
+  | { type: 'SET_MANUAL_PR'; origin: string; pr: PrRef | null }
+  | { type: 'SYNC_NOW'; pr: PrRef; force?: boolean }
+  | { type: 'CREATE_PIN'; pr: PrRef; pin: Omit<PinThread, 'githubCommentId' | 'githubCommentUrl'> }
+  | { type: 'REPLY_PIN'; pr: PrRef; pinId: string; githubCommentId?: number; reply: PinReply }
+  | {
+      type: 'SET_PIN_STATUS';
+      pr: PrRef;
+      pinId: string;
+      githubCommentId?: number;
+      status: PinStatus;
+      actor: string;
+      commitSha?: string;
+    }
+  | { type: 'DELETE_PIN'; pr: PrRef; pinId: string; githubCommentId?: number }
+  | { type: 'BROADCAST_PINS_UPDATED'; pr: PrRef; pins: PinThread[]; lastSyncedAt: string }
+  | { type: 'OPEN_OPTIONS' }
+  | { type: 'TOGGLE_OVERLAY' };
+
+export const DEFAULT_URL_RULES: UrlRule[] = [
+  {
+    id: 'rule-pr-subdomain',
+    name: 'Subdomain with pr-<id> (e.g. pr-1234.preview.example.com)',
+    enabled: true,
+    pattern: 'https?://(?:[^/]*?\\bpr-(?<pr>\\d+)\\b[^/]*)',
+    defaultOwner: '',
+    defaultRepo: '',
+  },
+  {
+    id: 'rule-pr-path',
+    name: 'Path with /pr/<id> (e.g. preview.example.com/pr/1234)',
+    enabled: true,
+    pattern: 'https?://[^/]+/pr/(?<pr>\\d+)(?:/|\\?|#|$)',
+    defaultOwner: '',
+    defaultRepo: '',
+  },
+  {
+    id: 'rule-pr-query',
+    name: 'Query param ?pr=<id>',
+    enabled: true,
+    pattern: '[?&]pr=(?<pr>\\d+)(?:&|#|$)',
+    defaultOwner: '',
+    defaultRepo: '',
+  },
+];
+
+export const DEFAULT_SETTINGS: ExtensionSettings = {
+  githubToken: '',
+  githubOAuthClientId: '',
+  ideScheme: 'cursor',
+  soundNotifications: true,
+  linearApiKey: '',
+  linearTeamId: '',
+  linearWorkspaceSlug: '',
+  urlRules: DEFAULT_URL_RULES,
+  manualPrMap: {},
+  pollIntervalMs: 8000,
+  demoPersona: 'Designer',
+  autoActivate: true,
+};

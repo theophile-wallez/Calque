@@ -1,0 +1,2238 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="git-sha" content="a7f3c92" />
+    <title>Acme Cloud — Workspace Admin (PinPR Playground)</title>
+    <style>
+      :root,
+      [data-theme='light'] {
+        --bg-canvas: #f6f7f9;
+        --bg-surface: #ffffff;
+        --bg-subtle: #f1f3f7;
+        --bg-hover: #eaedf3;
+        --bg-banner: #14151b;
+        --text-primary: #11131a;
+        --text-secondary: #52596b;
+        --text-muted: #7c8497;
+        --border-default: #e2e5ed;
+        --border-strong: #cdd2de;
+        --accent-primary: #fa520f;
+        --accent-hover: #e14406;
+        --accent-soft: rgba(250, 82, 15, 0.1);
+        --brand-indigo: #4f46e5;
+        --brand-indigo-soft: rgba(79, 70, 229, 0.1);
+        --status-green: #16a34a;
+        --status-green-soft: rgba(22, 163, 74, 0.12);
+        --status-amber: #d97706;
+        --status-amber-soft: rgba(217, 119, 6, 0.12);
+        --status-red: #dc2626;
+        --status-red-soft: rgba(220, 38, 38, 0.12);
+        --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
+        --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.1);
+        --shadow-lg: 0 20px 50px rgba(16, 24, 40, 0.18);
+        --radius-sm: 6px;
+        --radius-md: 10px;
+        --radius-lg: 14px;
+        --font-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, sans-serif;
+        --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      }
+
+      [data-theme='dark'] {
+        --bg-canvas: #0d0e13;
+        --bg-surface: #14161e;
+        --bg-subtle: #1b1e28;
+        --bg-hover: #232735;
+        --bg-banner: #1a1c26;
+        --text-primary: #f2f4f8;
+        --text-secondary: #a1a8ba;
+        --text-muted: #6c7488;
+        --border-default: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.16);
+        --accent-primary: #fa520f;
+        --accent-hover: #ff692b;
+        --accent-soft: rgba(250, 82, 15, 0.16);
+        --brand-indigo: #818cf8;
+        --brand-indigo-soft: rgba(129, 140, 248, 0.16);
+        --status-green: #4ade80;
+        --status-green-soft: rgba(74, 222, 128, 0.14);
+        --status-amber: #fbbf24;
+        --status-amber-soft: rgba(251, 191, 36, 0.14);
+        --status-red: #f87171;
+        --status-red-soft: rgba(248, 113, 113, 0.14);
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+        --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.45);
+        --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.65);
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        height: 100%;
+        background: var(--bg-canvas);
+        color: var(--text-primary);
+        font-family: var(--font-sans);
+        font-size: 14px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Top PinPR info banner */
+      .pinpr-info-banner {
+        background: var(--bg-banner);
+        color: #eceef4;
+        padding: 9px 20px;
+        font-size: 12.5px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        flex-wrap: wrap;
+      }
+
+      .pinpr-info-banner-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .pinpr-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: linear-gradient(135deg, #ff7a1a, #fa520f);
+        color: #fff;
+        font-weight: 700;
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        letter-spacing: 0.02em;
+      }
+
+      .banner-kbd {
+        display: inline-block;
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.12);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: #fff;
+      }
+
+      /* App Shell */
+      .app-layout {
+        display: grid;
+        grid-template-columns: 248px 1fr;
+        min-height: calc(100vh - 40px);
+      }
+
+      .sidebar {
+        background: var(--bg-surface);
+        border-right: 1px solid var(--border-default);
+        padding: 20px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      .org-header {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 4px 8px;
+      }
+
+      .org-logo {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: linear-gradient(135deg, #4f46e5, #7c3aed);
+        color: #fff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 800;
+        font-size: 15px;
+        box-shadow: 0 2px 8px rgba(79, 70, 229, 0.3);
+      }
+
+      .org-title {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+      }
+
+      .org-sub {
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      .nav-section-title {
+        font-size: 11px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-muted);
+        padding: 0 10px 6px;
+      }
+
+      .nav-list {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        list-style: none;
+      }
+
+      .nav-link {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 10px;
+        border-radius: var(--radius-sm);
+        border: none;
+        background: transparent;
+        color: var(--text-secondary);
+        font-size: 13.5px;
+        font-weight: 500;
+        cursor: pointer;
+        text-align: left;
+        transition: background 0.14s, color 0.14s;
+      }
+
+      .nav-link:hover {
+        background: var(--bg-subtle);
+        color: var(--text-primary);
+      }
+
+      .nav-link.active {
+        background: var(--accent-soft);
+        color: var(--accent-primary);
+        font-weight: 600;
+      }
+
+      .nav-link-left {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+      }
+
+      .nav-count {
+        font-size: 11px;
+        font-weight: 600;
+        padding: 1px 7px;
+        border-radius: 999px;
+        background: var(--bg-subtle);
+        color: var(--text-muted);
+      }
+
+      .nav-link.active .nav-count {
+        background: rgba(250, 82, 15, 0.18);
+        color: var(--accent-primary);
+      }
+
+      .sidebar-footer {
+        margin-top: auto;
+        padding: 12px;
+        border-radius: var(--radius-md);
+        background: var(--bg-subtle);
+        border: 1px solid var(--border-default);
+        font-size: 12px;
+        color: var(--text-secondary);
+      }
+
+      .sidebar-footer strong {
+        color: var(--text-primary);
+        display: block;
+        margin-bottom: 2px;
+      }
+
+      /* Main column */
+      .main-area {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .topbar {
+        background: var(--bg-surface);
+        border-bottom: 1px solid var(--border-default);
+        padding: 12px 28px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+      }
+
+      .breadcrumb {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--text-muted);
+      }
+
+      .breadcrumb strong {
+        color: var(--text-primary);
+        font-weight: 600;
+      }
+
+      .topbar-controls {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      /* Jank toggle */
+      .jank-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 11px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--bg-subtle);
+        color: var(--text-secondary);
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        user-select: none;
+        transition: border-color 0.15s, background 0.15s, color 0.15s;
+      }
+
+      .jank-toggle.active {
+        border-color: rgba(220, 38, 38, 0.4);
+        background: var(--status-red-soft);
+        color: var(--status-red);
+      }
+
+      .jank-toggle input {
+        accent-color: var(--status-red);
+        cursor: pointer;
+      }
+
+      .theme-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 11px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: background 0.14s, border-color 0.14s;
+      }
+
+      .theme-btn:hover {
+        background: var(--bg-subtle);
+        border-color: var(--border-strong);
+      }
+
+      .sim-reply-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 11px;
+        border-radius: var(--radius-sm);
+        border: 1px solid rgba(250, 82, 15, 0.35);
+        background: var(--accent-soft);
+        color: var(--accent-primary);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background 0.14s, border-color 0.14s, transform 0.08s;
+      }
+
+      .sim-reply-btn:hover {
+        background: rgba(250, 82, 15, 0.18);
+        border-color: var(--accent-primary);
+      }
+
+      .sim-reply-btn:active {
+        transform: scale(0.98);
+      }
+
+      /* Content area */
+      .page-content {
+        padding: 28px;
+        max-width: 1120px;
+        width: 100%;
+      }
+
+      .page-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 22px;
+        flex-wrap: wrap;
+      }
+
+      .page-title {
+        font-size: 22px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text-primary);
+      }
+
+      .page-desc {
+        font-size: 13.5px;
+        color: var(--text-secondary);
+        margin-top: 3px;
+      }
+
+      /* Buttons */
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        padding: 8px 14px;
+        border-radius: var(--radius-sm);
+        font-size: 13px;
+        font-weight: 600;
+        border: 1px solid transparent;
+        cursor: pointer;
+        transition: background 0.14s, border-color 0.14s, transform 0.08s;
+      }
+
+      .btn:active {
+        transform: scale(0.98);
+      }
+
+      .btn-primary {
+        background: var(--accent-primary);
+        color: #ffffff;
+        box-shadow: 0 2px 6px rgba(250, 82, 15, 0.25);
+      }
+
+      .btn-primary:hover {
+        background: var(--accent-hover);
+      }
+
+      .btn-secondary {
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        border-color: var(--border-default);
+      }
+
+      .btn-secondary:hover {
+        background: var(--bg-subtle);
+        border-color: var(--border-strong);
+      }
+
+      .btn-sm {
+        padding: 5px 10px;
+        font-size: 12px;
+      }
+
+      /* Toolbar & Search */
+      .table-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 14px;
+        flex-wrap: wrap;
+      }
+
+      .search-input {
+        width: 290px;
+        max-width: 100%;
+        padding: 8px 12px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        font-size: 13px;
+        outline: none;
+        transition: border-color 0.15s, box-shadow 0.15s;
+      }
+
+      .search-input:focus {
+        border-color: var(--accent-primary);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+      }
+
+      /* Card & Table */
+      .surface-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-default);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-sm);
+      }
+
+      .data-table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+
+      .data-table th {
+        text-align: left;
+        font-size: 11.5px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--text-muted);
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--border-default);
+        background: var(--bg-subtle);
+      }
+
+      .data-table th:first-child {
+        border-top-left-radius: var(--radius-md);
+      }
+
+      .data-table th:last-child {
+        border-top-right-radius: var(--radius-md);
+      }
+
+      .data-table td {
+        padding: 13px 16px;
+        border-bottom: 1px solid var(--border-default);
+        vertical-align: middle;
+      }
+
+      .data-table tr:last-child td {
+        border-bottom: none;
+      }
+
+      .data-table tbody tr:hover {
+        background: var(--bg-subtle);
+      }
+
+      .member-cell {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
+
+      .avatar {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: 700;
+        color: #fff;
+        flex-shrink: 0;
+      }
+
+      .member-name {
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .member-email {
+        font-size: 12px;
+        color: var(--text-muted);
+      }
+
+      /* Badges */
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+
+      .badge-green {
+        background: var(--status-green-soft);
+        color: var(--status-green);
+      }
+
+      .badge-amber {
+        background: var(--status-amber-soft);
+        color: var(--status-amber);
+      }
+
+      .badge-red {
+        background: var(--status-red-soft);
+        color: var(--status-red);
+      }
+
+      .badge-indigo {
+        background: var(--brand-indigo-soft);
+        color: var(--brand-indigo);
+      }
+
+      .badge-neutral {
+        background: var(--bg-subtle);
+        color: var(--text-secondary);
+        border: 1px solid var(--border-default);
+      }
+
+      /* Role Dropdown (closes on outside click -> ideal for Freeze Mode Alt+F) */
+      .dropdown-wrap {
+        position: relative;
+        display: inline-block;
+      }
+
+      .dropdown-trigger {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        font-size: 12.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: border-color 0.14s, background 0.14s;
+      }
+
+      .dropdown-trigger:hover {
+        border-color: var(--border-strong);
+        background: var(--bg-subtle);
+      }
+
+      .dropdown-menu {
+        position: absolute;
+        top: calc(100% + 6px);
+        left: 0;
+        min-width: 210px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-strong);
+        border-radius: var(--radius-md);
+        box-shadow: var(--shadow-md);
+        padding: 5px;
+        z-index: 40;
+        opacity: 0;
+        transform: translateY(-6px) scale(0.98);
+        transition: opacity 0.16s ease, transform 0.16s ease;
+        pointer-events: none;
+      }
+
+      .dropdown-menu.open {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        pointer-events: auto;
+      }
+
+      .dropdown-item {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 1px;
+        padding: 7px 9px;
+        border: none;
+        border-radius: var(--radius-sm);
+        background: transparent;
+        color: var(--text-primary);
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        text-align: left;
+      }
+
+      .dropdown-item:hover {
+        background: var(--bg-subtle);
+      }
+
+      .dropdown-item.selected {
+        background: var(--accent-soft);
+        color: var(--accent-primary);
+      }
+
+      .dropdown-item-desc {
+        font-size: 11px;
+        font-weight: 400;
+        color: var(--text-muted);
+      }
+
+      /* Warning callout */
+      .callout {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 16px;
+        border-radius: var(--radius-md);
+        border: 1px solid rgba(217, 119, 6, 0.3);
+        background: var(--status-amber-soft);
+        color: var(--status-amber);
+        margin-bottom: 16px;
+        font-size: 13px;
+      }
+
+      .scope-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+      }
+
+      .code-chip {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--bg-subtle);
+        border: 1px solid var(--border-default);
+        color: var(--text-secondary);
+      }
+
+      /* RBAC Role cards */
+      .roles-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+        gap: 16px;
+      }
+
+      .role-card {
+        background: var(--bg-surface);
+        border: 1px solid var(--border-default);
+        border-radius: var(--radius-md);
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        box-shadow: var(--shadow-sm);
+      }
+
+      .role-card-header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      .role-card-title {
+        font-size: 15px;
+        font-weight: 700;
+      }
+
+      .role-card-desc {
+        font-size: 12.5px;
+        color: var(--text-secondary);
+        margin-top: 2px;
+      }
+
+      .perm-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        border-top: 1px solid var(--border-default);
+        padding-top: 12px;
+      }
+
+      .perm-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 12.5px;
+      }
+
+      .perm-name {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        color: var(--text-primary);
+      }
+
+      .perm-sub {
+        display: block;
+        font-family: var(--font-sans);
+        font-size: 11.5px;
+        color: var(--text-muted);
+      }
+
+      /* Switch */
+      .switch {
+        position: relative;
+        width: 36px;
+        height: 20px;
+        border-radius: 999px;
+        border: none;
+        background: var(--border-strong);
+        cursor: pointer;
+        transition: background 0.16s;
+        flex-shrink: 0;
+      }
+
+      .switch[aria-checked='true'] {
+        background: var(--accent-primary);
+      }
+
+      .switch::after {
+        content: '';
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transition: transform 0.16s;
+      }
+
+      .switch[aria-checked='true']::after {
+        transform: translateX(16px);
+      }
+
+      /* Modal */
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(10, 12, 18, 0.55);
+        backdrop-filter: blur(3px);
+        z-index: 60;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .backdrop.open {
+        display: flex;
+      }
+
+      .modal {
+        width: 100%;
+        max-width: 460px;
+        background: var(--bg-surface);
+        border: 1px solid var(--border-default);
+        border-radius: var(--radius-lg);
+        box-shadow: var(--shadow-lg);
+        overflow: hidden;
+        animation: modalIn 0.18s ease-out;
+      }
+
+      @keyframes modalIn {
+        from {
+          opacity: 0;
+          transform: translateY(10px) scale(0.97);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
+
+      .modal-header,
+      .drawer-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 16px 20px;
+        border-bottom: 1px solid var(--border-default);
+      }
+
+      .modal-title {
+        font-size: 15.5px;
+        font-weight: 700;
+      }
+
+      .close-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: var(--radius-sm);
+        border: none;
+        background: transparent;
+        color: var(--text-muted);
+        font-size: 18px;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .close-btn:hover {
+        background: var(--bg-subtle);
+        color: var(--text-primary);
+      }
+
+      .modal-body,
+      .drawer-body {
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .modal-footer,
+      .drawer-footer {
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+        padding: 14px 20px;
+        border-top: 1px solid var(--border-default);
+        background: var(--bg-subtle);
+      }
+
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+
+      .field label {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text-primary);
+      }
+
+      .field input[type='text'],
+      .field input[type='email'],
+      .field input[type='password'],
+      .field select {
+        padding: 8px 10px;
+        border-radius: var(--radius-sm);
+        border: 1px solid var(--border-default);
+        background: var(--bg-surface);
+        color: var(--text-primary);
+        font-size: 13px;
+        outline: none;
+      }
+
+      .field input:focus,
+      .field select:focus {
+        border-color: var(--accent-primary);
+        box-shadow: 0 0 0 3px var(--accent-soft);
+      }
+
+      .checkbox-group {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .checkbox-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--text-secondary);
+        cursor: pointer;
+      }
+
+      /* Slide-over Drawer */
+      .drawer-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(10, 12, 18, 0.5);
+        z-index: 60;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.22s ease;
+      }
+
+      .drawer-backdrop.open {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .drawer {
+        position: fixed;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 420px;
+        max-width: 92vw;
+        background: var(--bg-surface);
+        border-left: 1px solid var(--border-default);
+        box-shadow: var(--shadow-lg);
+        display: flex;
+        flex-direction: column;
+        transform: translateX(100%);
+        transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+        z-index: 61;
+      }
+
+      .drawer-backdrop.open .drawer {
+        transform: translateX(0);
+      }
+
+      .drawer-body {
+        flex: 1;
+        overflow-y: auto;
+      }
+
+      .toast {
+        position: fixed;
+        bottom: 22px;
+        left: 22px;
+        background: #14161e;
+        color: #f4f5f8;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: var(--radius-md);
+        padding: 10px 14px;
+        font-size: 13px;
+        box-shadow: var(--shadow-md);
+        z-index: 80;
+        opacity: 0;
+        transform: translateY(10px);
+        pointer-events: none;
+        transition: opacity 0.18s, transform 0.18s;
+      }
+
+      .toast.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      @media (max-width: 820px) {
+        .app-layout {
+          grid-template-columns: 1fr;
+        }
+        .sidebar {
+          border-right: none;
+          border-bottom: 1px solid var(--border-default);
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- Top Info Banner -->
+    <div class="pinpr-info-banner" role="banner" data-testid="pinpr-playground-banner">
+      <div class="pinpr-info-banner-left">
+        <span class="pinpr-pill">PinPR Playground</span>
+        <span>
+          Try PinPR right here! Press <span class="banner-kbd">C</span> to pin,
+          <span class="banner-kbd">Alt+F</span> to freeze open menus,
+          <span class="banner-kbd">R</span> to record jank,
+          <span class="banner-kbd">I</span> to inspect tokens, or open this page in a 2nd tab and
+          switch <strong>Designer ↔ Dev</strong> to watch live cross-tab sync.
+        </span>
+      </div>
+    </div>
+
+    <div class="app-layout">
+      <!-- Sidebar -->
+      <aside class="sidebar" aria-label="Workspace navigation" data-pinpr-source="src/components/WorkspaceSidebar.tsx:24">
+        <div class="org-header">
+          <div class="org-logo">A</div>
+          <div>
+            <div class="org-title">Acme Cloud</div>
+            <div class="org-sub">Workspace Admin</div>
+          </div>
+        </div>
+
+        <nav>
+          <div class="nav-section-title">Identity &amp; Access</div>
+          <ul class="nav-list">
+            <li>
+              <button
+                type="button"
+                class="nav-link"
+                data-route="/members"
+                data-testid="nav-members"
+                data-pinpr-source="src/components/WorkspaceSidebar.tsx:46"
+              >
+                <span class="nav-link-left">Members</span>
+                <span class="nav-count" id="nav-count-members">5</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="nav-link"
+                data-route="/api-keys"
+                data-testid="nav-api-keys"
+                data-pinpr-source="src/components/WorkspaceSidebar.tsx:58"
+              >
+                <span class="nav-link-left">API Keys</span>
+                <span class="nav-count" id="nav-count-keys">3</span>
+              </button>
+            </li>
+            <li>
+              <button
+                type="button"
+                class="nav-link"
+                data-route="/roles"
+                data-testid="nav-roles"
+                data-pinpr-source="src/components/WorkspaceSidebar.tsx:70"
+              >
+                <span class="nav-link-left">RBAC Roles</span>
+                <span class="nav-count" id="nav-count-roles">3</span>
+              </button>
+            </li>
+          </ul>
+        </nav>
+
+        <div class="sidebar-footer">
+          <strong>Preview Build #42</strong>
+          <span>Commit <code>a7f3c92</code> · SPA routing enabled without page reloads.</span>
+        </div>
+      </aside>
+
+      <!-- Main Column -->
+      <div class="main-area">
+        <header class="topbar">
+          <div class="breadcrumb">
+            <span>Acme Cloud</span>
+            <span>/</span>
+            <strong id="breadcrumb-current">Members</strong>
+          </div>
+
+          <div class="topbar-controls">
+            <button
+              type="button"
+              class="sim-reply-btn"
+              id="simulate-reply-btn"
+              data-testid="simulate-incoming-reply"
+              title="Push a simulated collaborator reply (or sample Designer pin) via BroadcastChannel to test toast + chime"
+            >
+              <span>Simulate incoming reply</span>
+            </button>
+
+            <label class="jank-toggle" id="jank-toggle-label" data-testid="toggle-jank">
+              <input type="checkbox" id="jank-checkbox" />
+              <span>Simulate choppy menu (jank)</span>
+            </label>
+
+            <button
+              type="button"
+              class="theme-btn"
+              id="theme-toggle-btn"
+              data-testid="toggle-theme"
+              aria-label="Toggle color theme"
+            >
+              <span id="theme-toggle-text">Dark mode</span>
+            </button>
+          </div>
+        </header>
+
+        <main class="page-content" id="page-root"></main>
+      </div>
+    </div>
+
+    <!-- Invite Member Modal (for Action Replay testing) -->
+    <div
+      class="backdrop"
+      id="invite-modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="invite-modal-title"
+      data-testid="invite-member-modal"
+      data-pinpr-source="src/components/InviteModal.tsx:31"
+    >
+      <div class="modal" data-pinpr-source="src/components/InviteModal.tsx:31">
+        <div class="modal-header">
+          <h2 class="modal-title" id="invite-modal-title">Invite workspace member</h2>
+          <button
+            type="button"
+            class="close-btn"
+            id="invite-modal-close"
+            aria-label="Close invite modal"
+          >
+            &times;
+          </button>
+        </div>
+        <form id="invite-member-form">
+          <div class="modal-body">
+            <div class="field">
+              <label for="invite-name">Full name</label>
+              <input
+                id="invite-name"
+                name="name"
+                type="text"
+                placeholder="e.g. Claire Moreau"
+                required
+                data-testid="invite-name-input"
+              />
+            </div>
+            <div class="field">
+              <label for="invite-email">Work email</label>
+              <input
+                id="invite-email"
+                name="email"
+                type="email"
+                placeholder="claire@acme.dev"
+                required
+                data-testid="invite-email-input"
+              />
+            </div>
+            <div class="field">
+              <label for="invite-role">Workspace role</label>
+              <select id="invite-role" name="role" data-testid="invite-role-select">
+                <option value="Workspace Admin">Workspace Admin</option>
+                <option value="Developer" selected>Developer</option>
+                <option value="Viewer">Viewer</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Default permissions</label>
+              <div class="checkbox-group">
+                <label class="checkbox-row">
+                  <input type="checkbox" checked /> Grant access to Production workspace
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" /> Require SSO / SAML sign-in
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" id="invite-cancel-btn">Cancel</button>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              data-testid="invite-submit-btn"
+              data-pinpr-source="src/components/InviteModal.tsx:96"
+            >
+              Send Invitation
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Create API Key Slide-Over Drawer -->
+    <div
+      class="drawer-backdrop"
+      id="apikey-drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="apikey-drawer-title"
+      data-testid="create-apikey-drawer"
+      data-pinpr-source="src/components/ApiKeysDrawer.tsx:64"
+    >
+      <div class="drawer" id="apikey-drawer-panel" data-pinpr-source="src/components/ApiKeysDrawer.tsx:64">
+        <div class="drawer-header">
+          <h2 class="modal-title" id="apikey-drawer-title">Create API Key</h2>
+          <button
+            type="button"
+            class="close-btn"
+            id="apikey-drawer-close"
+            aria-label="Close API key drawer"
+          >
+            &times;
+          </button>
+        </div>
+        <form id="create-apikey-form" style="display: flex; flex-direction: column; flex: 1; min-height: 0">
+          <div class="drawer-body">
+            <div class="field">
+              <label for="apikey-name">Key label</label>
+              <input
+                id="apikey-name"
+                type="text"
+                placeholder="e.g. CI Staging Deployer"
+                required
+                data-testid="apikey-name-input"
+              />
+            </div>
+            <div class="field">
+              <label for="apikey-secret-note">Optional passphrase (sensitive field test)</label>
+              <input
+                id="apikey-secret-note"
+                type="password"
+                placeholder="Redacted automatically by ActionRecorder"
+                autocomplete="new-password"
+                data-testid="apikey-passphrase-input"
+              />
+            </div>
+            <div class="field">
+              <label for="apikey-expiry">Expiration policy</label>
+              <select id="apikey-expiry" data-testid="apikey-expiry-select">
+                <option value="30 days">Expires in 30 days</option>
+                <option value="90 days" selected>Expires in 90 days</option>
+                <option value="Never">No expiration</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Scopes</label>
+              <div class="checkbox-group">
+                <label class="checkbox-row">
+                  <input type="checkbox" name="scope" value="models:read" checked />
+                  <code>models:read</code> — List and invoke inference models
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="scope" value="files:write" checked />
+                  <code>files:write</code> — Upload fine-tuning datasets
+                </label>
+                <label class="checkbox-row">
+                  <input type="checkbox" name="scope" value="org:admin" />
+                  <code>org:admin</code> — Manage workspace members &amp; SSO
+                </label>
+              </div>
+            </div>
+          </div>
+          <div class="drawer-footer">
+            <button type="button" class="btn btn-secondary" id="apikey-cancel-btn">Cancel</button>
+            <button
+              type="submit"
+              class="btn btn-primary"
+              data-testid="apikey-submit-btn"
+              data-pinpr-source="src/components/ApiKeysDrawer.tsx:128"
+            >
+              Generate Key
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="toast" id="playground-toast" role="status" aria-live="polite"></div>
+
+    <script>
+      (function () {
+        // ---- State ----
+        const state = {
+          route: normalizeInitialRoute(window.location.pathname),
+          searchQuery: '',
+          simulateJank: false,
+          openDropdownMemberId: null,
+          members: [
+            {
+              id: 'm1',
+              name: 'Camille Laurent',
+              email: 'camille@acme.dev',
+              role: 'Workspace Admin',
+              status: 'Active',
+              lastActive: '2m ago',
+              color: '#4f46e5',
+            },
+            {
+              id: 'm2',
+              name: 'Lucas Bernard',
+              email: 'lucas@acme.dev',
+              role: 'Developer',
+              status: 'Active',
+              lastActive: '14m ago',
+              color: '#0891b2',
+            },
+            {
+              id: 'm3',
+              name: 'Nadia Benali',
+              email: 'nadia@acme.dev',
+              role: 'Developer',
+              status: 'Active',
+              lastActive: '1h ago',
+              color: '#d97706',
+            },
+            {
+              id: 'm4',
+              name: 'Hugo Mercier',
+              email: 'hugo@acme.dev',
+              role: 'Viewer',
+              status: 'Pending SSO',
+              lastActive: 'Invited 2d ago',
+              color: '#7c3aed',
+            },
+            {
+              id: 'm5',
+              name: 'Sora Takahashi',
+              email: 'sora@acme.dev',
+              role: 'Workspace Admin',
+              status: 'Active',
+              lastActive: 'Just now',
+              color: '#16a34a',
+            },
+          ],
+          apiKeys: [
+            {
+              id: 'k1',
+              name: 'Production Inference Gateway',
+              prefix: 'acme_live_9f2k...8a1c',
+              scopes: ['models:read', 'files:write'],
+              expiresIn: 'Expires in 4 days',
+              expiringSoon: true,
+              lastUsed: '1m ago',
+            },
+            {
+              id: 'k2',
+              name: 'GitHub Actions Preview Bot',
+              prefix: 'acme_live_3x8p...4d0e',
+              scopes: ['models:read'],
+              expiresIn: 'Expires in 62 days',
+              expiringSoon: false,
+              lastUsed: '38m ago',
+            },
+            {
+              id: 'k3',
+              name: 'SCIM Directory Sync',
+              prefix: 'acme_live_7q1m...9b2f',
+              scopes: ['org:admin', 'members:write'],
+              expiresIn: 'Expires in 118 days',
+              expiringSoon: false,
+              lastUsed: '6h ago',
+            },
+          ],
+          roles: [
+            {
+              id: 'r-admin',
+              name: 'Workspace Admin',
+              members: 2,
+              description: 'Full administrative control over members, API keys, SSO, and billing.',
+              permissions: [
+                { key: 'members:manage', label: 'Invite & remove members', enabled: true },
+                { key: 'apikeys:rotate', label: 'Create & revoke any API key', enabled: true },
+                { key: 'sso:configure', label: 'Edit SAML / OIDC identity providers', enabled: true },
+                { key: 'audit:export', label: 'Export enterprise audit logs', enabled: true },
+              ],
+            },
+            {
+              id: 'r-dev',
+              name: 'Developer',
+              members: 2,
+              description: 'Build and deploy agents, manage personal keys, and read workspace logs.',
+              permissions: [
+                { key: 'members:manage', label: 'Invite & remove members', enabled: false },
+                { key: 'apikeys:rotate', label: 'Create personal API keys', enabled: true },
+                { key: 'sso:configure', label: 'Edit SAML / OIDC identity providers', enabled: false },
+                { key: 'audit:export', label: 'View recent audit events', enabled: true },
+              ],
+            },
+            {
+              id: 'r-viewer',
+              name: 'Viewer',
+              members: 1,
+              description: 'Read-only access to workspace dashboards, models, and member directory.',
+              permissions: [
+                { key: 'members:manage', label: 'Invite & remove members', enabled: false },
+                { key: 'apikeys:rotate', label: 'Create personal API keys', enabled: false },
+                { key: 'sso:configure', label: 'Edit SAML / OIDC identity providers', enabled: false },
+                { key: 'audit:export', label: 'View recent audit events', enabled: false },
+              ],
+            },
+          ],
+        };
+
+        const ROLES_OPTIONS = [
+          { name: 'Workspace Admin', desc: 'Manage members, keys, and SSO' },
+          { name: 'Developer', desc: 'Deploy models & manage own keys' },
+          { name: 'Viewer', desc: 'Read-only workspace visibility' },
+        ];
+
+        function normalizeInitialRoute(pathname) {
+          if (pathname.endsWith('/api-keys')) return '/api-keys';
+          if (pathname.endsWith('/roles')) return '/roles';
+          return '/members';
+        }
+
+        function initials(name) {
+          return name
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((p) => p[0] || '')
+            .join('')
+            .toUpperCase();
+        }
+
+        function escapeHtml(str) {
+          return String(str)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+          const el = document.getElementById('playground-toast');
+          if (!el) return;
+          el.textContent = msg;
+          el.classList.add('show');
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+        }
+
+        /**
+         * Intentional main-thread jank generator (~45ms busy loop across 6 animation frames)
+         * so PinPR's Motion & Frame-Drop Recorder (R) captures real red dropped frames!
+         */
+        function triggerChoppyFrames(framesCount) {
+          if (!state.simulateJank) return;
+          let remaining = framesCount || 6;
+          function burnFrame() {
+            const start = performance.now();
+            while (performance.now() - start < 46) {
+              // intentional ~46ms main-thread busy-wait (~21fps)
+              Math.sqrt(start * Math.random());
+            }
+            remaining -= 1;
+            if (remaining > 0) {
+              requestAnimationFrame(burnFrame);
+            }
+          }
+          requestAnimationFrame(burnFrame);
+        }
+
+        // ---- SPA Routing via history.pushState ----
+        function navigateTo(route, push) {
+          state.route = route;
+          state.openDropdownMemberId = null;
+          if (push !== false) {
+            try {
+              window.history.pushState({ route }, '', route);
+            } catch {
+              // file:// fallback
+              window.location.hash = route;
+            }
+          }
+          render();
+        }
+
+        window.addEventListener('popstate', () => {
+          state.route = normalizeInitialRoute(window.location.pathname);
+          state.openDropdownMemberId = null;
+          render();
+        });
+
+        // ---- Theme toggle ----
+        const themeBtn = document.getElementById('theme-toggle-btn');
+        const themeText = document.getElementById('theme-toggle-text');
+        themeBtn.addEventListener('click', () => {
+          const cur = document.documentElement.getAttribute('data-theme') || 'light';
+          const next = cur === 'light' ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', next);
+          themeText.textContent = next === 'light' ? 'Dark mode' : 'Light mode';
+        });
+
+        // ---- Jank toggle ----
+        const jankCheckbox = document.getElementById('jank-checkbox');
+        const jankLabel = document.getElementById('jank-toggle-label');
+        jankCheckbox.addEventListener('change', () => {
+          state.simulateJank = jankCheckbox.checked;
+          jankLabel.classList.toggle('active', state.simulateJank);
+          showToast(
+            state.simulateJank
+              ? 'Choppy menu jank ON — press R then open a role menu or API key drawer!'
+              : 'Choppy menu jank OFF'
+          );
+        });
+
+        // ---- Simulate incoming collaborator reply / sample Designer pin ----
+        const SIMULATED_REPLIES = [
+          'Good catch! Bumping the padding to 10px 16px and aligning the icon baseline now.',
+          'Updated the token to --radius-md and verified contrast in dark mode too.',
+          'Pushed commit c4e91b2 — ready for you to verify on the preview!',
+          'Checked on 2x retina and mobile viewport, spacing feels much cleaner now.',
+        ];
+        let simReplyCursor = 0;
+
+        function getActiveDemoTarget() {
+          const defaultPr = { owner: 'acme', repo: 'design-system', prNumber: 42, isDemo: true };
+          const defaultKey = 'pinpr:demo:acme/design-system#42';
+          try {
+            const rawDefault = window.localStorage.getItem(defaultKey);
+            if (rawDefault) {
+              const parsed = JSON.parse(rawDefault);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                return {
+                  pr: defaultPr,
+                  prKey: 'demo:acme/design-system#42',
+                  storageKey: defaultKey,
+                  pins: parsed,
+                };
+              }
+            }
+            for (let i = 0; i < window.localStorage.length; i++) {
+              const k = window.localStorage.key(i);
+              if (!k || !k.startsWith('pinpr:demo:')) continue;
+              const val = window.localStorage.getItem(k);
+              if (!val) continue;
+              const parsed = JSON.parse(val);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                const rest = k.slice('pinpr:demo:'.length);
+                const m = /^([^/]+)\/([^#]+)#(\d+)$/.exec(rest);
+                if (m) {
+                  return {
+                    pr: { owner: m[1], repo: m[2], prNumber: Number(m[3]), isDemo: true },
+                    prKey: 'demo:' + rest,
+                    storageKey: k,
+                    pins: parsed,
+                  };
+                }
+              }
+            }
+          } catch {
+            // Fall through to default demo PR
+          }
+          return {
+            pr: defaultPr,
+            prKey: 'demo:acme/design-system#42',
+            storageKey: defaultKey,
+            pins: [],
+          };
+        }
+
+        function getCurrentDemoPersona() {
+          try {
+            const raw = window.localStorage.getItem('pinpr:settings');
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              if (parsed && (parsed.demoPersona === 'Designer' || parsed.demoPersona === 'Developer')) {
+                return parsed.demoPersona;
+              }
+            }
+          } catch {
+            // Ignore storage errors
+          }
+          return 'Designer';
+        }
+
+        const simReplyBtn = document.getElementById('simulate-reply-btn');
+        if (simReplyBtn) {
+          simReplyBtn.addEventListener('click', () => {
+            const target = getActiveDemoTarget();
+            const now = new Date().toISOString();
+            const currentPersona = getCurrentDemoPersona();
+            let nextPins;
+            let feedbackMsg;
+
+            if (target.pins.length === 0) {
+              const route = state.route || '/members';
+              const anchorSpec =
+                route === '/api-keys'
+                  ? {
+                      testId: 'create-apikey-btn',
+                      selector: '[data-testid="create-apikey-btn"]',
+                      tagName: 'button',
+                      textSnippet: '+ Create API Key',
+                      source: { fileName: 'src/components/ApiKeysDrawer.tsx', lineNumber: 64 },
+                      body: 'Let us soften the drawer transition curve and increase vertical spacing between scope checkboxes.',
+                    }
+                  : route === '/roles'
+                  ? {
+                      testId: 'role-card-r-admin',
+                      selector: '[data-testid="role-card-r-admin"]',
+                      tagName: 'section',
+                      textSnippet: 'Workspace Admin',
+                      source: { fileName: 'src/components/RolePermissionCard.tsx', lineNumber: 41 },
+                      body: 'Add a subtle hover state on permission rows so the toggle switches are easier to scan horizontally.',
+                    }
+                  : {
+                      testId: 'invite-member-btn',
+                      selector: '[data-testid="invite-member-btn"]',
+                      tagName: 'button',
+                      textSnippet: '+ Invite member',
+                      source: { fileName: 'src/components/InviteModal.tsx', lineNumber: 31 },
+                      body: 'Can we bump the primary CTA padding slightly (10px 16px) and tighten letter-spacing to -0.01em?',
+                    };
+
+              const samplePin = {
+                id: 'sim-pin-' + Date.now().toString(36),
+                pr: target.pr,
+                status: 'open',
+                category: 'design',
+                author: 'Camille (Designer)',
+                createdAt: now,
+                updatedAt: now,
+                body: anchorSpec.body,
+                replies: [],
+                anchor: {
+                  route,
+                  testId: anchorSpec.testId,
+                  cssSelector: anchorSpec.selector,
+                  xpath: '//*[@data-testid="' + anchorSpec.testId + '"]',
+                  tagName: anchorSpec.tagName,
+                  textSnippet: anchorSpec.textSnippet,
+                  debugSource: anchorSpec.source,
+                  offsetRatio: { x: 0.5, y: 0.5 },
+                },
+                context: {
+                  url: window.location.href,
+                  route,
+                  viewport: {
+                    width: window.innerWidth,
+                    height: window.innerHeight,
+                    dpr: window.devicePixelRatio || 1,
+                  },
+                  colorScheme:
+                    document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light',
+                  userAgent: navigator.userAgent,
+                  commitSha: 'a7f3c92',
+                },
+              };
+              nextPins = [samplePin];
+              feedbackMsg = 'Simulated incoming Designer pin on ' + route;
+            } else {
+              const collaborator = currentPersona === 'Designer' ? 'Developer' : 'Designer';
+              const replyText = SIMULATED_REPLIES[simReplyCursor % SIMULATED_REPLIES.length];
+              simReplyCursor += 1;
+
+              const targetIdx = target.pins.findIndex((p) => p.status !== 'resolved');
+              const idx = targetIdx >= 0 ? targetIdx : 0;
+              const reply = {
+                id: 'sim-reply-' + Date.now().toString(36) + '-' + simReplyCursor,
+                author: collaborator,
+                body: replyText,
+                createdAt: now,
+              };
+              nextPins = target.pins.map((p, i) =>
+                i === idx
+                  ? {
+                      ...p,
+                      updatedAt: now,
+                      replies: [...(Array.isArray(p.replies) ? p.replies : []), reply],
+                    }
+                  : p
+              );
+              feedbackMsg = 'Simulated incoming reply from ' + collaborator;
+            }
+
+            try {
+              window.localStorage.setItem(target.storageKey, JSON.stringify(nextPins));
+            } catch {
+              // Ignore storage write errors
+            }
+
+            if (typeof BroadcastChannel !== 'undefined') {
+              const ch = new BroadcastChannel('pinpr-demo-sync');
+              ch.postMessage({
+                type: 'PINS_UPDATED',
+                prKey: target.prKey,
+                pins: nextPins,
+                lastSyncedAt: now,
+              });
+              setTimeout(() => ch.close(), 100);
+            }
+
+            showToast(feedbackMsg);
+          });
+        }
+
+        // ---- Sidebar Nav clicks ----
+        document.querySelectorAll('.nav-link[data-route]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            navigateTo(btn.getAttribute('data-route'), true);
+          });
+        });
+
+        // ---- Close open role dropdowns on outside click (tests Freeze Mode Alt+F!) ----
+        document.addEventListener('click', (e) => {
+          if (!state.openDropdownMemberId) return;
+          const target = e.target;
+          if (target instanceof Element && target.closest('.dropdown-wrap')) {
+            return;
+          }
+          state.openDropdownMemberId = null;
+          updateOpenDropdownDOM();
+        });
+
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            if (state.openDropdownMemberId) {
+              state.openDropdownMemberId = null;
+              updateOpenDropdownDOM();
+            }
+            closeInviteModal();
+            closeApiKeyDrawer();
+          }
+        });
+
+        function updateOpenDropdownDOM() {
+          document.querySelectorAll('.dropdown-menu[data-member-menu]').forEach((menu) => {
+            const id = menu.getAttribute('data-member-menu');
+            const isOpen = id === state.openDropdownMemberId;
+            menu.classList.toggle('open', isOpen);
+          });
+          document.querySelectorAll('.dropdown-trigger[data-member-trigger]').forEach((trigger) => {
+            const id = trigger.getAttribute('data-member-trigger');
+            trigger.setAttribute('aria-expanded', String(id === state.openDropdownMemberId));
+          });
+        }
+
+        // ---- Invite Member Modal ----
+        const inviteBackdrop = document.getElementById('invite-modal-backdrop');
+        const inviteForm = document.getElementById('invite-member-form');
+
+        function openInviteModal() {
+          inviteBackdrop.classList.add('open');
+          triggerChoppyFrames(5);
+          const nameInput = document.getElementById('invite-name');
+          if (nameInput) nameInput.focus();
+        }
+
+        function closeInviteModal() {
+          inviteBackdrop.classList.remove('open');
+        }
+
+        document.getElementById('invite-modal-close').addEventListener('click', closeInviteModal);
+        document.getElementById('invite-cancel-btn').addEventListener('click', closeInviteModal);
+        inviteBackdrop.addEventListener('click', (e) => {
+          if (e.target === inviteBackdrop) closeInviteModal();
+        });
+
+        inviteForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = document.getElementById('invite-name').value.trim();
+          const email = document.getElementById('invite-email').value.trim();
+          const role = document.getElementById('invite-role').value;
+          if (!name || !email) return;
+
+          state.members.unshift({
+            id: 'm' + Date.now(),
+            name,
+            email,
+            role,
+            status: 'Invited',
+            lastActive: 'Just invited',
+            color: '#fa520f',
+          });
+          inviteForm.reset();
+          closeInviteModal();
+          render();
+          showToast('Invitation sent to ' + email);
+        });
+
+        // ---- Create API Key Drawer ----
+        const drawerBackdrop = document.getElementById('apikey-drawer-backdrop');
+        const apiKeyForm = document.getElementById('create-apikey-form');
+
+        function openApiKeyDrawer() {
+          drawerBackdrop.classList.add('open');
+          triggerChoppyFrames(7);
+          const input = document.getElementById('apikey-name');
+          if (input) setTimeout(() => input.focus(), 60);
+        }
+
+        function closeApiKeyDrawer() {
+          drawerBackdrop.classList.remove('open');
+        }
+
+        document.getElementById('apikey-drawer-close').addEventListener('click', closeApiKeyDrawer);
+        document.getElementById('apikey-cancel-btn').addEventListener('click', closeApiKeyDrawer);
+        drawerBackdrop.addEventListener('click', (e) => {
+          if (e.target === drawerBackdrop) closeApiKeyDrawer();
+        });
+
+        apiKeyForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const name = document.getElementById('apikey-name').value.trim();
+          const expiry = document.getElementById('apikey-expiry').value;
+          const scopes = Array.from(apiKeyForm.querySelectorAll('input[name="scope"]:checked')).map(
+            (el) => el.value
+          );
+          if (!name) return;
+
+          const rand = Math.random().toString(36).slice(2, 6);
+          state.apiKeys.unshift({
+            id: 'k' + Date.now(),
+            name,
+            prefix: 'acme_live_' + rand + '...f02a',
+            scopes: scopes.length ? scopes : ['models:read'],
+            expiresIn: expiry === 'Never' ? 'Never expires' : 'Expires in ' + expiry,
+            expiringSoon: expiry === '30 days',
+            lastUsed: 'Never used',
+          });
+          apiKeyForm.reset();
+          closeApiKeyDrawer();
+          render();
+          showToast('API Key "' + name + '" created');
+        });
+
+        // ---- Page Renderers ----
+        function renderMembersPage() {
+          const q = state.searchQuery.toLowerCase();
+          const filtered = state.members.filter(
+            (m) =>
+              m.name.toLowerCase().includes(q) ||
+              m.email.toLowerCase().includes(q) ||
+              m.role.toLowerCase().includes(q)
+          );
+
+          const rowsHtml = filtered
+            .map((m) => {
+              const isOpen = state.openDropdownMemberId === m.id;
+              const statusClass =
+                m.status === 'Active'
+                  ? 'badge-green'
+                  : m.status === 'Pending SSO'
+                  ? 'badge-amber'
+                  : 'badge-indigo';
+
+              const menuItems = ROLES_OPTIONS.map(
+                (opt) => `
+                  <button
+                    type="button"
+                    role="menuitem"
+                    class="dropdown-item ${m.role === opt.name ? 'selected' : ''}"
+                    data-select-role="${escapeHtml(opt.name)}"
+                    data-member-id="${m.id}"
+                  >
+                    <span>${escapeHtml(opt.name)}</span>
+                    <span class="dropdown-item-desc">${escapeHtml(opt.desc)}</span>
+                  </button>
+                `
+              ).join('');
+
+              return `
+                <tr data-testid="member-row-${m.id}" data-pinpr-source="src/components/MembersTable.tsx:48">
+                  <td>
+                    <div class="member-cell">
+                      <div class="avatar" style="background: ${m.color}">${escapeHtml(initials(m.name))}</div>
+                      <div>
+                        <div class="member-name">${escapeHtml(m.name)}</div>
+                        <div class="member-email">${escapeHtml(m.email)}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="dropdown-wrap" data-pinpr-source="src/components/RoleDropdown.tsx:92">
+                      <button
+                        type="button"
+                        class="dropdown-trigger"
+                        aria-haspopup="menu"
+                        aria-expanded="${isOpen}"
+                        aria-label="Change role for ${escapeHtml(m.name)}"
+                        data-member-trigger="${m.id}"
+                        data-testid="role-trigger-${m.id}"
+                        data-pinpr-source="src/components/RoleDropdown.tsx:92"
+                      >
+                        <span>${escapeHtml(m.role)}</span>
+                        <span aria-hidden="true">&#9662;</span>
+                      </button>
+                      <div
+                        class="dropdown-menu ${isOpen ? 'open' : ''}"
+                        role="menu"
+                        aria-label="Role options for ${escapeHtml(m.name)}"
+                        data-member-menu="${m.id}"
+                        data-testid="role-menu-${m.id}"
+                        data-pinpr-source="src/components/RoleDropdown.tsx:118"
+                      >
+                        ${menuItems}
+                      </div>
+                    </div>
+                  </td>
+                  <td><span class="badge ${statusClass}">${escapeHtml(m.status)}</span></td>
+                  <td style="color: var(--text-muted); font-size: 12.5px">${escapeHtml(m.lastActive)}</td>
+                </tr>
+              `;
+            })
+            .join('');
+
+          return `
+            <div class="page-header" data-pinpr-source="src/components/MembersHeader.tsx:18">
+              <div>
+                <h1 class="page-title">Workspace Members</h1>
+                <p class="page-desc">
+                  Manage who can access Acme Cloud resources, assign RBAC roles, and enforce SSO policies.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary"
+                id="open-invite-modal-btn"
+                data-testid="invite-member-btn"
+                data-pinpr-source="src/components/InviteModal.tsx:31"
+              >
+                + Invite member
+              </button>
+            </div>
+
+            <div class="table-toolbar" data-pinpr-source="src/components/MembersToolbar.tsx:27">
+              <input
+                type="text"
+                class="search-input"
+                id="members-search-input"
+                placeholder="Search by name, email, or role..."
+                value="${escapeHtml(state.searchQuery)}"
+                aria-label="Search workspace members"
+                data-testid="members-search"
+                data-pinpr-source="src/components/MembersToolbar.tsx:34"
+              />
+              <span style="font-size: 12.5px; color: var(--text-muted)">
+                Showing <strong>${filtered.length}</strong> of ${state.members.length} members
+              </span>
+            </div>
+
+            <div class="surface-card" data-pinpr-source="src/components/MembersTable.tsx:48">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Member</th>
+                    <th>Role</th>
+                    <th>Status</th>
+                    <th>Last Active</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${
+                    rowsHtml ||
+                    '<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:28px">No matching members found.</td></tr>'
+                  }
+                </tbody>
+              </table>
+            </div>
+          `;
+        }
+
+        function renderApiKeysPage() {
+          const expiringCount = state.apiKeys.filter((k) => k.expiringSoon).length;
+          const rowsHtml = state.apiKeys
+            .map(
+              (k) => `
+                <tr data-testid="apikey-row-${k.id}" data-pinpr-source="src/components/ApiKeysTable.tsx:52">
+                  <td>
+                    <div style="font-weight: 600">${escapeHtml(k.name)}</div>
+                    <div class="code-chip" style="display: inline-block; margin-top: 4px">${escapeHtml(k.prefix)}</div>
+                  </td>
+                  <td>
+                    <div class="scope-list">
+                      ${k.scopes
+                        .map((s) => `<span class="badge badge-indigo">${escapeHtml(s)}</span>`)
+                        .join('')}
+                    </div>
+                  </td>
+                  <td>
+                    <span class="badge ${k.expiringSoon ? 'badge-amber' : 'badge-neutral'}">
+                      ${escapeHtml(k.expiresIn)}
+                    </span>
+                  </td>
+                  <td style="color: var(--text-muted); font-size: 12.5px">${escapeHtml(k.lastUsed)}</td>
+                  <td style="text-align: right">
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      data-revoke-key="${k.id}"
+                      aria-label="Revoke ${escapeHtml(k.name)}"
+                    >
+                      Revoke
+                    </button>
+                  </td>
+                </tr>
+              `
+            )
+            .join('');
+
+          return `
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">API Keys</h1>
+                <p class="page-desc">
+                  Scoped credentials for inference gateways, CI pipelines, and automated SCIM sync.
+                </p>
+              </div>
+              <button
+                type="button"
+                class="btn btn-primary"
+                id="open-apikey-drawer-btn"
+                data-testid="create-apikey-btn"
+                data-pinpr-source="src/components/ApiKeysDrawer.tsx:64"
+              >
+                + Create API Key
+              </button>
+            </div>
+
+            ${
+              expiringCount > 0
+                ? `<div class="callout" role="alert" data-testid="apikey-expiry-warning" data-pinpr-source="src/components/ExpiryBanner.tsx:19">
+                    <div>
+                      <strong>Expiration warning:</strong> ${expiringCount} API key expires within 7 days. Rotate it before production traffic is impacted.
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm" id="rotate-now-btn">Rotate key</button>
+                  </div>`
+                : ''
+            }
+
+            <div class="surface-card" data-pinpr-source="src/components/ApiKeysTable.tsx:52">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Key</th>
+                    <th>Scopes</th>
+                    <th>Expiration</th>
+                    <th>Last Used</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </div>
+          `;
+        }
+
+        function renderRolesPage() {
+          const cardsHtml = state.roles
+            .map(
+              (role) => `
+                <section class="role-card" data-testid="role-card-${role.id}" data-pinpr-source="src/components/RolePermissionCard.tsx:41">
+                  <div class="role-card-header">
+                    <div>
+                      <h2 class="role-card-title">${escapeHtml(role.name)}</h2>
+                      <p class="role-card-desc">${escapeHtml(role.description)}</p>
+                    </div>
+                    <span class="badge badge-neutral">${role.members} members</span>
+                  </div>
+                  <div class="perm-list">
+                    ${role.permissions
+                      .map(
+                        (perm) => `
+                          <div class="perm-row">
+                            <div>
+                              <span class="perm-name">${escapeHtml(perm.key)}</span>
+                              <span class="perm-sub">${escapeHtml(perm.label)}</span>
+                            </div>
+                            <button
+                              type="button"
+                              role="switch"
+                              class="switch"
+                              aria-checked="${perm.enabled}"
+                              aria-label="Toggle ${escapeHtml(perm.key)} for ${escapeHtml(role.name)}"
+                              data-toggle-role="${role.id}"
+                              data-toggle-perm="${perm.key}"
+                            ></button>
+                          </div>
+                        `
+                      )
+                      .join('')}
+                  </div>
+                </section>
+              `
+            )
+            .join('');
+
+          return `
+            <div class="page-header">
+              <div>
+                <h1 class="page-title">RBAC Roles</h1>
+                <p class="page-desc">
+                  Fine-grained SpiceDB permission grants evaluated at the workspace boundary.
+                </p>
+              </div>
+            </div>
+            <div class="roles-grid">${cardsHtml}</div>
+          `;
+        }
+
+        function bindDynamicHandlers() {
+          if (state.route === '/members') {
+            const inviteBtn = document.getElementById('open-invite-modal-btn');
+            if (inviteBtn) inviteBtn.addEventListener('click', openInviteModal);
+
+            const searchInput = document.getElementById('members-search-input');
+            if (searchInput) {
+              searchInput.addEventListener('input', (e) => {
+                state.searchQuery = e.target.value;
+                const pos = e.target.selectionStart;
+                render();
+                const nextInput = document.getElementById('members-search-input');
+                if (nextInput) {
+                  nextInput.focus();
+                  if (typeof pos === 'number') nextInput.setSelectionRange(pos, pos);
+                }
+              });
+            }
+
+            document.querySelectorAll('.dropdown-trigger[data-member-trigger]').forEach((btn) => {
+              btn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const memberId = btn.getAttribute('data-member-trigger');
+                const willOpen = state.openDropdownMemberId !== memberId;
+                state.openDropdownMemberId = willOpen ? memberId : null;
+                updateOpenDropdownDOM();
+                if (willOpen) triggerChoppyFrames(6);
+              });
+            });
+
+            document.querySelectorAll('.dropdown-item[data-select-role]').forEach((item) => {
+              item.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const memberId = item.getAttribute('data-member-id');
+                const newRole = item.getAttribute('data-select-role');
+                const member = state.members.find((m) => m.id === memberId);
+                if (member && newRole) {
+                  member.role = newRole;
+                  state.openDropdownMemberId = null;
+                  render();
+                  showToast('Updated ' + member.name + ' to ' + newRole);
+                }
+              });
+            });
+          } else if (state.route === '/api-keys') {
+            const openBtn = document.getElementById('open-apikey-drawer-btn');
+            if (openBtn) openBtn.addEventListener('click', openApiKeyDrawer);
+
+            const rotateBtn = document.getElementById('rotate-now-btn');
+            if (rotateBtn) rotateBtn.addEventListener('click', openApiKeyDrawer);
+
+            document.querySelectorAll('[data-revoke-key]').forEach((btn) => {
+              btn.addEventListener('click', () => {
+                const keyId = btn.getAttribute('data-revoke-key');
+                const found = state.apiKeys.find((k) => k.id === keyId);
+                state.apiKeys = state.apiKeys.filter((k) => k.id !== keyId);
+                render();
+                if (found) showToast('Revoked API key "' + found.name + '"');
+              });
+            });
+          } else if (state.route === '/roles') {
+            document.querySelectorAll('[data-toggle-role]').forEach((sw) => {
+              sw.addEventListener('click', () => {
+                const roleId = sw.getAttribute('data-toggle-role');
+                const permKey = sw.getAttribute('data-toggle-perm');
+                const role = state.roles.find((r) => r.id === roleId);
+                const perm = role && role.permissions.find((p) => p.key === permKey);
+                if (perm) {
+                  perm.enabled = !perm.enabled;
+                  render();
+                  showToast(
+                    (perm.enabled ? 'Enabled ' : 'Disabled ') + perm.key + ' on ' + role.name
+                  );
+                }
+              });
+            });
+          }
+        }
+
+        function render() {
+          // Update sidebar active state & counts
+          document.querySelectorAll('.nav-link[data-route]').forEach((btn) => {
+            btn.classList.toggle('active', btn.getAttribute('data-route') === state.route);
+          });
+          document.getElementById('nav-count-members').textContent = String(state.members.length);
+          document.getElementById('nav-count-keys').textContent = String(state.apiKeys.length);
+          document.getElementById('nav-count-roles').textContent = String(state.roles.length);
+
+          const titles = {
+            '/members': 'Members',
+            '/api-keys': 'API Keys',
+            '/roles': 'RBAC Roles',
+          };
+          document.getElementById('breadcrumb-current').textContent =
+            titles[state.route] || 'Members';
+
+          const root = document.getElementById('page-root');
+          if (state.route === '/api-keys') {
+            root.innerHTML = renderApiKeysPage();
+          } else if (state.route === '/roles') {
+            root.innerHTML = renderRolesPage();
+          } else {
+            root.innerHTML = renderMembersPage();
+          }
+
+          bindDynamicHandlers();
+        }
+
+        render();
+
+        // Wait 150ms before loading standalone bundle so if the real Chrome extension
+        // already injected #pinpr-extension-root, we never duplicate the overlay.
+        window.addEventListener('load', () => {
+          setTimeout(() => {
+            if (!document.getElementById('pinpr-extension-root')) {
+              const s = document.createElement('script');
+              s.src = './pinpr-standalone.js';
+              document.body.appendChild(s);
+            }
+          }, 150);
+        });
+      })();
+    </script>
+  </body>
+</html>

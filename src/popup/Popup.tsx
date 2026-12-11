@@ -1,0 +1,543 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  FlaskConical,
+  GitPullRequest,
+  Layers,
+  Link2,
+  LogIn,
+  MapPin,
+  Settings,
+  Unlink,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import type { ExtensionSettings, PrRef, RuntimeMessage } from '../shared/types';
+import { DEFAULT_SETTINGS } from '../shared/types';
+import { parsePrInput } from '../shared/url-matcher';
+
+const EASE_OUT = [0.23, 1, 0.32, 1] as const;
+const PILL_SPRING = { type: 'spring', duration: 0.28, bounce: 0.1 } as const;
+const PERSONAS = ['Designer', 'Developer'] as const;
+
+interface RuntimeOkResponse {
+  ok: true;
+  settings?: ExtensionSettings;
+  pr?: PrRef | null;
+  source?: 'rule' | 'manual' | 'none';
+  matchedRuleId?: string;
+}
+
+interface RuntimeErrResponse {
+  ok: false;
+  error: string;
+  status?: number;
+}
+
+type BackgroundResponse = RuntimeOkResponse | RuntimeErrResponse;
+
+function sendRuntimeMessage(message: RuntimeMessage): Promise<BackgroundResponse> {
+  return new Promise((resolve) => {
+    if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) {
+      resolve({ ok: false, error: 'Extension runtime unavailable' });
+      return;
+    }
+    chrome.runtime.sendMessage(message, (response: BackgroundResponse | undefined) => {
+      const lastErr = chrome.runtime.lastError;
+      if (lastErr) {
+        resolve({ ok: false, error: lastErr.message ?? 'Runtime messaging failed' });
+        return;
+      }
+      resolve(response ?? { ok: false, error: 'Empty response from background worker' });
+    });
+  });
+}
+
+function getOriginFromUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.origin && parsed.origin !== 'null' ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function formatPrRef(pr: PrRef): string {
+  return `${pr.owner}/${pr.repo}#${pr.prNumber}`;
+}
+
+export function Popup(): React.ReactElement {
+  const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
+  const [tabUrl, setTabUrl] = useState<string>('');
+  const [tabOrigin, setTabOrigin] = useState<string | null>(null);
+  const [matchedPr, setMatchedPr] = useState<PrRef | null>(null);
+  const [matchSource, setMatchSource] = useState<'rule' | 'manual' | 'demo' | 'none'>('none');
+  const [prInput, setPrInput] = useState<string>('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoMsg, setInfoMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState<boolean>(false);
+
+  const loadState = useCallback(async () => {
+    const [settingsRes, activeTabs] = await Promise.all([
+      sendRuntimeMessage({ type: 'GET_SETTINGS' }),
+      typeof chrome !== 'undefined' && chrome.tabs?.query
+        ? chrome.tabs.query({ active: true, currentWindow: true })
+        : Promise.resolve([] as chrome.tabs.Tab[]),
+    ]);
+
+    if (settingsRes.ok && settingsRes.settings) {
+      setSettings(settingsRes.settings);
+    }
+
+    const activeTab = activeTabs[0];
+    const url = activeTab?.url ?? '';
+    setTabUrl(url);
+    setTabOrigin(getOriginFromUrl(url));
+
+    if (url) {
+      const resolveRes = await sendRuntimeMessage({ type: 'RESOLVE_PR_FOR_URL', url });
+      if (resolveRes.ok) {
+        const pr = resolveRes.pr ?? null;
+        setMatchedPr(pr);
+        if (pr?.isDemo) {
+          setMatchSource('demo');
+        } else {
+          setMatchSource(resolveRes.source ?? 'none');
+        }
+        if (pr && !pr.isDemo) {
+          setPrInput(formatPrRef(pr));
+        }
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadState();
+  }, [loadState]);
+
+  const openOptions = () => {
+    if (typeof chrome !== 'undefined' && chrome.runtime?.openOptionsPage) {
+      void chrome.runtime.openOptionsPage();
+    }
+  };
+
+  const triggerOverlay = async () => {
+    await sendRuntimeMessage({ type: 'TOGGLE_OVERLAY' });
+  };
+
+  const handleLinkPr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (!tabOrigin) {
+      setErrorMsg('Cannot link a PR on this browser page. Open an http(s) preview URL.');
+      return;
+    }
+
+    const parsed = parsePrInput(prInput);
+    if (!parsed) {
+      setErrorMsg('Enter owner/repo#123 or https://github.com/owner/repo/pull/123');
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const res = await sendRuntimeMessage({
+        type: 'SET_MANUAL_PR',
+        origin: tabOrigin,
+        pr: parsed,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      if (res.settings) setSettings(res.settings);
+      setMatchedPr(parsed);
+      setMatchSource('manual');
+      setPrInput(formatPrRef(parsed));
+      setInfoMsg(`Linked ${formatPrRef(parsed)} to this origin`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUnlinkPr = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+    if (!tabOrigin) return;
+
+    setBusy(true);
+    try {
+      const res = await sendRuntimeMessage({
+        type: 'SET_MANUAL_PR',
+        origin: tabOrigin,
+        pr: null,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      if (res.settings) setSettings(res.settings);
+      setPrInput('');
+      setInfoMsg('Manual PR link removed');
+      await loadState();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDemoSandbox = async () => {
+    setErrorMsg(null);
+    setInfoMsg(null);
+
+    if (!tabOrigin) {
+      setErrorMsg('Open any http(s) page or the local playground to launch Demo Sandbox.');
+      return;
+    }
+
+    const demoPr: PrRef = {
+      owner: 'demo',
+      repo: 'preview',
+      prNumber: 42,
+      isDemo: true,
+    };
+
+    setBusy(true);
+    try {
+      const res = await sendRuntimeMessage({
+        type: 'SET_MANUAL_PR',
+        origin: tabOrigin,
+        pr: demoPr,
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error);
+        return;
+      }
+      if (res.settings) setSettings(res.settings);
+      setMatchedPr(demoPr);
+      setMatchSource('demo');
+      setInfoMsg('Demo Sandbox active (demo/preview#42)');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePersonaChange = async (persona: 'Designer' | 'Developer') => {
+    setSettings((prev) => ({ ...prev, demoPersona: persona }));
+    const res = await sendRuntimeMessage({
+      type: 'SAVE_SETTINGS',
+      settings: { demoPersona: persona },
+    });
+    if (res.ok && res.settings) {
+      setSettings(res.settings);
+    }
+  };
+
+  const handleToggleSound = async () => {
+    const next = !settings.soundNotifications;
+    setSettings((prev) => ({ ...prev, soundNotifications: next }));
+    const res = await sendRuntimeMessage({
+      type: 'SAVE_SETTINGS',
+      settings: { soundNotifications: next },
+    });
+    if (res.ok && res.settings) {
+      setSettings(res.settings);
+    }
+  };
+
+  const handleToggleOverlay = async () => {
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await triggerOverlay();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hasManualOverride = Boolean(tabOrigin && settings.manualPrMap[tabOrigin]);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <motion.div
+        className="popup-shell"
+        initial={{ opacity: 0, y: 4 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.18, ease: EASE_OUT }}
+      >
+        {/* Header */}
+        <header className="header">
+          <div className="brand">
+            <div className="brand-mark" aria-hidden="true">
+              <MapPin size={16} color="#ffffff" strokeWidth={2.5} />
+            </div>
+            <div>
+              <span className="brand-name">PinPR</span>
+              <span className="brand-sub">Live PR Design Review</span>
+            </div>
+          </div>
+
+          <div className="header-right">
+            <button
+              type="button"
+              className={`sound-icon-btn ${settings.soundNotifications ? '' : 'muted'}`}
+              onClick={() => void handleToggleSound()}
+              aria-label={
+                settings.soundNotifications
+                  ? 'Mute sound notifications'
+                  : 'Enable sound notifications'
+              }
+              aria-pressed={settings.soundNotifications}
+              title={
+                settings.soundNotifications
+                  ? 'Sound notifications ON — click to mute'
+                  : 'Sound notifications OFF — click to enable'
+              }
+            >
+              <AnimatePresence mode="popLayout" initial={false}>
+                {settings.soundNotifications ? (
+                  <motion.span
+                    key="sound-on"
+                    className="sound-icon-glyph"
+                    initial={{ opacity: 0, scale: 0.88 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.88 }}
+                    transition={{ duration: 0.12, ease: EASE_OUT }}
+                  >
+                    <Volume2 size={14} />
+                  </motion.span>
+                ) : (
+                  <motion.span
+                    key="sound-off"
+                    className="sound-icon-glyph"
+                    initial={{ opacity: 0, scale: 0.88 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.88 }}
+                    transition={{ duration: 0.12, ease: EASE_OUT }}
+                  >
+                    <VolumeX size={14} />
+                  </motion.span>
+                )}
+              </AnimatePresence>
+            </button>
+
+            {settings.githubUser ? (
+              <button
+                type="button"
+                className="auth-chip"
+                onClick={openOptions}
+                title={`Connected as @${settings.githubUser.login} — click to manage auth`}
+              >
+                <img
+                  src={settings.githubUser.avatarUrl}
+                  alt={settings.githubUser.login}
+                  className="auth-avatar"
+                />
+                <span className="auth-login">@{settings.githubUser.login}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="auth-chip disconnected"
+                onClick={openOptions}
+                title="Sign in with GitHub Device Flow or PAT in Options"
+              >
+                <span>Not connected</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {!settings.githubUser && (
+          <button type="button" className="connect-cta" onClick={openOptions}>
+            <span className="connect-cta-left">
+              <LogIn size={14} />
+              <span>Connect with GitHub</span>
+            </span>
+            <ArrowRight size={14} aria-hidden="true" />
+          </button>
+        )}
+
+        {/* Active Tab & Matched PR */}
+        <section className="card">
+          <div className="card-label">
+            <span>Active Tab</span>
+            {matchSource !== 'none' && <span className="source-tag">{matchSource}</span>}
+          </div>
+
+          <div className="url-pill" title={tabUrl || 'No active tab URL'}>
+            {tabUrl || 'No active tab detected'}
+          </div>
+
+          <div className="pr-status-row">
+            {matchedPr ? (
+              <span
+                className={`pr-badge ${matchedPr.isDemo ? 'demo' : ''}`}
+                title={formatPrRef(matchedPr)}
+              >
+                <GitPullRequest size={13} />
+                <span>{formatPrRef(matchedPr)}</span>
+              </span>
+            ) : (
+              <span className="pr-badge none">No PR matched</span>
+            )}
+
+            {hasManualOverride && (
+              <button
+                type="button"
+                className="btn btn-danger-ghost"
+                onClick={() => void handleUnlinkPr()}
+                disabled={busy}
+                title="Unlink manual PR override for this origin"
+              >
+                <Unlink size={13} />
+                <span>Unlink</span>
+              </button>
+            )}
+          </div>
+        </section>
+
+        {/* Quick Manual PR Linker */}
+        <section className="card">
+          <div className="card-label">
+            <span>Quick Manual PR Linker</span>
+          </div>
+          <form onSubmit={(e) => void handleLinkPr(e)} className="form-stack">
+            <div className="input-row">
+              <input
+                type="text"
+                className="text-input"
+                placeholder="owner/repo#123 or GitHub PR URL"
+                value={prInput}
+                onChange={(e) => {
+                  setPrInput(e.target.value);
+                  if (errorMsg) setErrorMsg(null);
+                }}
+                aria-label="GitHub Pull Request URL or reference"
+              />
+              <button
+                type="submit"
+                className="btn btn-secondary"
+                disabled={busy || !prInput.trim()}
+              >
+                <Link2 size={13} />
+                <span>Link PR</span>
+              </button>
+            </div>
+            <AnimatePresence>
+              {errorMsg && (
+                <motion.div
+                  key="error-banner"
+                  className="error-text"
+                  role="alert"
+                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
+                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
+                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                >
+                  <AlertCircle size={13} style={{ flexShrink: 0 }} />
+                  <span>{errorMsg}</span>
+                </motion.div>
+              )}
+              {infoMsg && (
+                <motion.div
+                  key="info-banner"
+                  className="info-text"
+                  role="status"
+                  initial={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
+                  animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+                  exit={{ opacity: 0, y: -4, filter: 'blur(2px)' }}
+                  transition={{ duration: 0.18, ease: EASE_OUT }}
+                >
+                  <CheckCircle2 size={13} style={{ flexShrink: 0 }} />
+                  <span>{infoMsg}</span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </form>
+        </section>
+
+        {/* Demo Sandbox Mode */}
+        <section className="card">
+          <div className="card-label">
+            <span>Demo Sandbox Mode</span>
+            <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>
+              No token needed
+            </span>
+          </div>
+
+          <div className="demo-row">
+            <button
+              type="button"
+              className="btn btn-demo"
+              onClick={() => void handleDemoSandbox()}
+              disabled={busy}
+            >
+              <FlaskConical size={13} />
+              <span>Launch Demo #42</span>
+            </button>
+
+            <div className="segmented" role="group" aria-label="Demo persona">
+              {PERSONAS.map((persona) => {
+                const isActive = settings.demoPersona === persona;
+                return (
+                  <button
+                    key={persona}
+                    type="button"
+                    className={isActive ? 'active' : ''}
+                    aria-pressed={isActive}
+                    onClick={() => void handlePersonaChange(persona)}
+                  >
+                    {isActive && (
+                      <motion.span
+                        layoutId="popup-persona-pill"
+                        className="segmented-pill"
+                        style={{ borderRadius: 6 }}
+                        transition={PILL_SPRING}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="segmented-label">{persona}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* Primary Actions */}
+        <div className="actions-stack">
+          <button
+            type="button"
+            className="btn btn-primary btn-full"
+            onClick={() => void handleToggleOverlay()}
+            disabled={busy || !tabOrigin}
+          >
+            <Layers size={15} />
+            <span>Toggle Overlay on This Tab</span>
+          </button>
+
+          <button type="button" className="btn btn-secondary btn-full" onClick={openOptions}>
+            <Settings size={14} />
+            <span>Settings &amp; URL Rules</span>
+          </button>
+        </div>
+
+        <div className="footer-hint">
+          <span>
+            <span className="kbd">C</span> Pin · <span className="kbd">S</span> Slow-Mo ·{' '}
+            <span className="kbd">R</span> Motion
+          </span>
+          <span className="version-num">v0.2.0</span>
+        </div>
+      </motion.div>
+    </MotionConfig>
+  );
+}

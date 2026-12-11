@@ -1,0 +1,878 @@
+import { mergePinReply, type PinStatusFallbackPatch } from '../shared/protocol';
+import { getDemoPins, getSettings, saveDemoPins } from '../shared/storage';
+import type {
+  LinearIssueLink,
+  PinReply,
+  PinStatus,
+  PinThread,
+  PrRef,
+  RuntimeMessage,
+} from '../shared/types';
+import { GithubClient, isPatchForbidden } from './github-client';
+
+const SESSION_CACHE_PREFIX = 'pinpr:cache:';
+
+export interface PrCacheEntry {
+  etag?: string;
+  hasNextPage?: boolean;
+  pins: PinThread[];
+  lastSyncedAt: string;
+  rateLimitRemaining?: number;
+}
+
+export interface SyncResult {
+  pins: PinThread[];
+  lastSyncedAt: string;
+  notModified: boolean;
+  rateLimitRemaining?: number;
+}
+
+export interface PinMutationResult {
+  pin: PinThread;
+  pins: PinThread[];
+  lastSyncedAt: string;
+  usedFallback?: boolean;
+}
+
+export interface DeletePinResult {
+  pins: PinThread[];
+  lastSyncedAt: string;
+}
+
+export interface SyncEngineOptions {
+  fetchImpl?: typeof fetch;
+  broadcaster?: (
+    message: Extract<RuntimeMessage, { type: 'BROADCAST_PINS_UPDATED' }>
+  ) => Promise<void>;
+}
+
+function prCacheKey(pr: PrRef): string {
+  return `${pr.isDemo ? 'demo:' : ''}${pr.owner}/${pr.repo}#${pr.prNumber}`;
+}
+
+function hasSessionStorage(): boolean {
+  return (
+    typeof chrome !== 'undefined' &&
+    typeof chrome.storage !== 'undefined' &&
+    typeof chrome.storage.session !== 'undefined' &&
+    typeof chrome.storage.session.get === 'function' &&
+    typeof chrome.storage.session.set === 'function'
+  );
+}
+
+async function readSessionCache(key: string): Promise<PrCacheEntry | undefined> {
+  if (!hasSessionStorage()) return undefined;
+  try {
+    const storageKey = `${SESSION_CACHE_PREFIX}${key}`;
+    const result = await chrome.storage.session.get(storageKey);
+    const entry = result[storageKey] as PrCacheEntry | undefined;
+    if (entry && Array.isArray(entry.pins) && typeof entry.lastSyncedAt === 'string') {
+      return entry;
+    }
+  } catch {
+    // Best-effort session storage read.
+  }
+  return undefined;
+}
+
+function writeSessionCache(key: string, entry: PrCacheEntry): void {
+  if (!hasSessionStorage()) return;
+  const storageKey = `${SESSION_CACHE_PREFIX}${key}`;
+  void chrome.storage.session.set({ [storageKey]: entry }).catch(() => undefined);
+}
+
+function removeSessionCache(key?: string): void {
+  if (!hasSessionStorage()) return;
+  if (key) {
+    if (typeof chrome.storage.session.remove === 'function') {
+      void chrome.storage.session.remove(`${SESSION_CACHE_PREFIX}${key}`).catch(() => undefined);
+    }
+    return;
+  }
+  if (typeof chrome.storage.session.remove === 'function') {
+    void chrome.storage.session
+      .get(null)
+      .then((all) => {
+        const keys = Object.keys(all).filter((k) => k.startsWith(SESSION_CACHE_PREFIX));
+        if (keys.length > 0) {
+          return chrome.storage.session.remove(keys);
+        }
+        return undefined;
+      })
+      .catch(() => undefined);
+  }
+}
+
+function compareIsoTimestamps(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (!Number.isNaN(ta) && !Number.isNaN(tb) && ta !== tb) {
+    return ta - tb;
+  }
+  return a.localeCompare(b);
+}
+
+function getStatusTimestamp(pin: PinThread): string {
+  return pin.statusUpdatedAt ?? pin.resolvedAt ?? pin.fixedAt ?? pin.createdAt;
+}
+
+/**
+ * After PATCHing a single parent comment, re-applies any folded 403 fallback replies,
+ * Linear issue links, or newer fallback status changes already present in cache so they never vanish.
+ */
+function preserveCachedFoldedState(
+  patched: PinThread,
+  cachedPin: PinThread | undefined,
+  mutationKind: 'reply' | 'status' | 'linear'
+): PinThread {
+  if (!cachedPin) {
+    return patched;
+  }
+
+  let merged: PinThread = patched;
+  for (const cachedReply of cachedPin.replies) {
+    merged = mergePinReply(merged, cachedReply);
+  }
+
+  if (mutationKind !== 'linear' && !merged.linearIssue && cachedPin.linearIssue) {
+    merged = { ...merged, linearIssue: cachedPin.linearIssue };
+  }
+
+  if (
+    mutationKind !== 'status' &&
+    compareIsoTimestamps(getStatusTimestamp(cachedPin), getStatusTimestamp(merged)) > 0
+  ) {
+    const next: PinThread = {
+      ...merged,
+      status: cachedPin.status,
+      statusUpdatedAt: getStatusTimestamp(cachedPin),
+    };
+    if (cachedPin.fixedBy !== undefined) next.fixedBy = cachedPin.fixedBy;
+    else delete next.fixedBy;
+    if (cachedPin.fixedAt !== undefined) next.fixedAt = cachedPin.fixedAt;
+    else delete next.fixedAt;
+    if (cachedPin.fixedCommitSha !== undefined) next.fixedCommitSha = cachedPin.fixedCommitSha;
+    else delete next.fixedCommitSha;
+    if (cachedPin.resolvedBy !== undefined) next.resolvedBy = cachedPin.resolvedBy;
+    else delete next.resolvedBy;
+    if (cachedPin.resolvedAt !== undefined) next.resolvedAt = cachedPin.resolvedAt;
+    else delete next.resolvedAt;
+    merged = next;
+  }
+
+  return merged;
+}
+
+function pinsFingerprint(pins: PinThread[]): string {
+  return JSON.stringify(
+    pins.map((p) => [
+      p.id,
+      p.githubCommentId,
+      p.status,
+      p.fixedCommitSha,
+      p.linearIssue?.identifier,
+      p.updatedAt,
+      p.replies.length,
+    ])
+  );
+}
+
+function upsertPinInList(pins: PinThread[], pin: PinThread): PinThread[] {
+  const index = pins.findIndex(
+    (existing) =>
+      existing.id === pin.id ||
+      (pin.githubCommentId !== undefined && existing.githubCommentId === pin.githubCommentId)
+  );
+  if (index === -1) {
+    return [...pins, pin];
+  }
+  const copy = [...pins];
+  copy[index] = pin;
+  return copy;
+}
+
+function applyPinStatus(
+  latest: PinThread,
+  status: PinStatus,
+  actor: string,
+  commitSha?: string,
+  now = new Date().toISOString()
+): PinThread {
+  if (status === 'fixed') {
+    const next: PinThread = {
+      ...latest,
+      status: 'fixed',
+      fixedBy: actor,
+      fixedAt: now,
+      statusUpdatedAt: now,
+      updatedAt: now,
+    };
+    const trimmedSha = commitSha?.trim();
+    if (trimmedSha) {
+      next.fixedCommitSha = trimmedSha;
+    } else {
+      delete next.fixedCommitSha;
+    }
+    delete next.resolvedBy;
+    delete next.resolvedAt;
+    return next;
+  }
+
+  if (status === 'resolved') {
+    return {
+      ...latest,
+      status: 'resolved',
+      resolvedBy: actor,
+      resolvedAt: now,
+      statusUpdatedAt: now,
+      updatedAt: now,
+    };
+  }
+
+  const next: PinThread = {
+    ...latest,
+    status: 'open',
+    statusUpdatedAt: now,
+    updatedAt: now,
+  };
+  delete next.fixedBy;
+  delete next.fixedAt;
+  delete next.fixedCommitSha;
+  delete next.resolvedBy;
+  delete next.resolvedAt;
+  return next;
+}
+
+function applyLinearIssue(
+  latest: PinThread,
+  linearIssue: LinearIssueLink,
+  now = new Date().toISOString()
+): PinThread {
+  return {
+    ...latest,
+    linearIssue,
+    updatedAt: now,
+  };
+}
+
+interface GenerationSnapshot {
+  global: number;
+  pr: number;
+}
+
+export class SyncEngine {
+  private readonly cache = new Map<string, PrCacheEntry>();
+  private readonly mutationQueues = new Map<string, Promise<unknown>>();
+  private readonly prGenerations = new Map<string, number>();
+  private globalGeneration = 0;
+  private readonly fetchImpl?: typeof fetch;
+  private readonly broadcaster?: SyncEngineOptions['broadcaster'];
+
+  constructor(options: SyncEngineOptions = {}) {
+    this.fetchImpl = options.fetchImpl;
+    this.broadcaster = options.broadcaster;
+  }
+
+  private getGeneration(key: string): GenerationSnapshot {
+    return {
+      global: this.globalGeneration,
+      pr: this.prGenerations.get(key) ?? 0,
+    };
+  }
+
+  private bumpGeneration(key?: string): void {
+    if (key) {
+      this.prGenerations.set(key, (this.prGenerations.get(key) ?? 0) + 1);
+    } else {
+      this.globalGeneration += 1;
+    }
+  }
+
+  private isStaleGeneration(key: string, snapshot: GenerationSnapshot): boolean {
+    return (
+      this.globalGeneration !== snapshot.global ||
+      (this.prGenerations.get(key) ?? 0) !== snapshot.pr
+    );
+  }
+
+  private setCacheEntry(key: string, entry: PrCacheEntry): void {
+    this.cache.set(key, entry);
+    writeSessionCache(key, entry);
+  }
+
+  private enqueueMutation<T>(key: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.mutationQueues.get(key) ?? Promise.resolve();
+    const next = prev.then(task, task);
+    const tail = next.catch(() => undefined);
+    this.mutationQueues.set(key, tail);
+    void tail.finally(() => {
+      if (this.mutationQueues.get(key) === tail) {
+        this.mutationQueues.delete(key);
+      }
+    });
+    return next;
+  }
+
+  private async hydrateCache(pr: PrRef, syncIfMissing: boolean): Promise<void> {
+    const key = prCacheKey(pr);
+    if (this.cache.has(key)) {
+      return;
+    }
+
+    const fromSession = await readSessionCache(key);
+    if (fromSession && !this.cache.has(key)) {
+      this.cache.set(key, fromSession);
+      return;
+    }
+
+    if (syncIfMissing && !this.cache.has(key)) {
+      await this.sync(pr, true);
+    }
+  }
+
+  clearCache(pr?: PrRef): void {
+    if (pr) {
+      const key = prCacheKey(pr);
+      this.cache.delete(key);
+      this.bumpGeneration(key);
+      removeSessionCache(key);
+    } else {
+      this.cache.clear();
+      this.bumpGeneration();
+      removeSessionCache();
+    }
+  }
+
+  getCached(pr: PrRef): PrCacheEntry | undefined {
+    return this.cache.get(prCacheKey(pr));
+  }
+
+  private async getGithubClient(): Promise<GithubClient> {
+    const settings = await getSettings();
+    const token = settings.githubToken.trim();
+    if (!token) {
+      throw new Error(
+        'GitHub token is not configured. Open PinPR settings to add a Personal Access Token.'
+      );
+    }
+    return new GithubClient(token, this.fetchImpl);
+  }
+
+  private async resolveCommentId(
+    pr: PrRef,
+    pinId: string,
+    githubCommentId?: number
+  ): Promise<number> {
+    if (githubCommentId !== undefined) {
+      return githubCommentId;
+    }
+
+    const key = prCacheKey(pr);
+    const cached = this.cache.get(key);
+    const fromCache = cached?.pins.find((p) => p.id === pinId)?.githubCommentId;
+    if (fromCache !== undefined) {
+      return fromCache;
+    }
+
+    const refreshed = await this.sync(pr, true);
+    const fromRefresh = refreshed.pins.find((p) => p.id === pinId)?.githubCommentId;
+    if (fromRefresh !== undefined) {
+      return fromRefresh;
+    }
+
+    throw new Error(`Could not resolve GitHub comment ID for pin ${pinId}`);
+  }
+
+  private async broadcastPinsUpdated(
+    pr: PrRef,
+    pins: PinThread[],
+    lastSyncedAt: string
+  ): Promise<void> {
+    const message: Extract<RuntimeMessage, { type: 'BROADCAST_PINS_UPDATED' }> = {
+      type: 'BROADCAST_PINS_UPDATED',
+      pr,
+      pins,
+      lastSyncedAt,
+    };
+
+    if (this.broadcaster) {
+      await this.broadcaster(message);
+      return;
+    }
+
+    if (typeof chrome === 'undefined' || !chrome.tabs?.query || !chrome.tabs?.sendMessage) {
+      return;
+    }
+
+    try {
+      const tabs = await chrome.tabs.query({});
+      await Promise.allSettled(
+        tabs
+          .filter((tab): tab is chrome.tabs.Tab & { id: number } => typeof tab.id === 'number')
+          .map((tab) => chrome.tabs.sendMessage(tab.id, message).catch(() => undefined))
+      );
+    } catch {
+      // Ignore broadcast errors when tab messaging is unavailable.
+    }
+  }
+
+  async sync(pr: PrRef, force = false): Promise<SyncResult> {
+    const key = prCacheKey(pr);
+    await this.hydrateCache(pr, false);
+    const gen = this.getGeneration(key);
+    const existing = this.cache.get(key);
+    const lastSyncedAt = new Date().toISOString();
+
+    if (pr.isDemo) {
+      const pins = await getDemoPins(pr);
+      if (this.isStaleGeneration(key, gen)) {
+        const latest = this.cache.get(key);
+        return {
+          pins: latest?.pins ?? pins,
+          lastSyncedAt: latest?.lastSyncedAt ?? lastSyncedAt,
+          notModified: false,
+        };
+      }
+      const changed = !existing || pinsFingerprint(existing.pins) !== pinsFingerprint(pins);
+      this.setCacheEntry(key, { pins, lastSyncedAt });
+      if (changed && existing) {
+        await this.broadcastPinsUpdated(pr, pins, lastSyncedAt);
+      }
+      return {
+        pins,
+        lastSyncedAt,
+        notModified: false,
+      };
+    }
+
+    const client = await this.getGithubClient();
+    const etagToSend = !force && existing && !existing.hasNextPage ? existing.etag : undefined;
+    const response = await client.listPinComments(pr, etagToSend);
+
+    if (this.isStaleGeneration(key, gen)) {
+      const latest = this.cache.get(key);
+      const rateLimitRemaining = latest?.rateLimitRemaining ?? response.rateLimitRemaining;
+      return {
+        pins: latest?.pins ?? response.pins,
+        lastSyncedAt: latest?.lastSyncedAt ?? lastSyncedAt,
+        notModified: false,
+        ...(rateLimitRemaining !== undefined ? { rateLimitRemaining } : {}),
+      };
+    }
+
+    if (response.notModified && existing) {
+      const rateLimitRemaining = response.rateLimitRemaining ?? existing.rateLimitRemaining;
+      const updatedEntry: PrCacheEntry = {
+        ...existing,
+        lastSyncedAt,
+        ...(response.etag !== undefined ? { etag: response.etag } : {}),
+        ...(rateLimitRemaining !== undefined ? { rateLimitRemaining } : {}),
+      };
+      this.setCacheEntry(key, updatedEntry);
+      return {
+        pins: existing.pins,
+        lastSyncedAt,
+        notModified: true,
+        ...(rateLimitRemaining !== undefined ? { rateLimitRemaining } : {}),
+      };
+    }
+
+    const changed = !existing || pinsFingerprint(existing.pins) !== pinsFingerprint(response.pins);
+    const nextEntry: PrCacheEntry = {
+      pins: response.pins,
+      lastSyncedAt,
+      hasNextPage: Boolean(response.hasNextPage),
+      ...(response.etag !== undefined ? { etag: response.etag } : {}),
+      ...(response.rateLimitRemaining !== undefined
+        ? { rateLimitRemaining: response.rateLimitRemaining }
+        : {}),
+    };
+    this.setCacheEntry(key, nextEntry);
+
+    if (changed) {
+      await this.broadcastPinsUpdated(pr, response.pins, lastSyncedAt);
+    }
+
+    return {
+      pins: response.pins,
+      lastSyncedAt,
+      notModified: false,
+      ...(response.rateLimitRemaining !== undefined
+        ? { rateLimitRemaining: response.rateLimitRemaining }
+        : {}),
+    };
+  }
+
+  async createPin(
+    pr: PrRef,
+    pin: Omit<PinThread, 'githubCommentId' | 'githubCommentUrl'>
+  ): Promise<PinMutationResult> {
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const startGlobalGen = this.globalGeneration;
+      const lastSyncedAt = new Date().toISOString();
+
+      if (pr.isDemo) {
+        const current = await getDemoPins(pr);
+        const created: PinThread = { ...pin, pr };
+        const nextPins = upsertPinInList(current, created);
+        await saveDemoPins(pr, nextPins);
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        return { pin: created, pins: nextPins, lastSyncedAt };
+      }
+
+      await this.hydrateCache(pr, true);
+      const client = await this.getGithubClient();
+      const created = await client.createPinComment(pr, pin);
+      const existing = this.cache.get(key);
+      const nextPins = upsertPinInList(existing?.pins ?? [], created);
+
+      if (this.globalGeneration === startGlobalGen) {
+        this.bumpGeneration(key);
+        // Clear cached ETag so the next poll fetches the updated list cleanly.
+        this.setCacheEntry(key, {
+          pins: nextPins,
+          lastSyncedAt,
+          ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+          ...(existing?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: existing.rateLimitRemaining }
+            : {}),
+        });
+        await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+      }
+      return { pin: created, pins: nextPins, lastSyncedAt };
+    });
+  }
+
+  async replyPin(
+    pr: PrRef,
+    pinId: string,
+    reply: PinReply,
+    githubCommentId?: number
+  ): Promise<PinMutationResult> {
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const startGlobalGen = this.globalGeneration;
+      const lastSyncedAt = new Date().toISOString();
+
+      if (pr.isDemo) {
+        const current = await getDemoPins(pr);
+        const target = current.find((p) => p.id === pinId);
+        if (!target) {
+          throw new Error(`Demo pin ${pinId} not found`);
+        }
+        const updated = mergePinReply(target, reply);
+        const nextPins = upsertPinInList(current, updated);
+        await saveDemoPins(pr, nextPins);
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        return { pin: updated, pins: nextPins, lastSyncedAt };
+      }
+
+      await this.hydrateCache(pr, true);
+      const commentId = await this.resolveCommentId(pr, pinId, githubCommentId);
+      const client = await this.getGithubClient();
+
+      const cachedPinBefore = this.cache
+        .get(key)
+        ?.pins.find((p) => p.id === pinId || p.githubCommentId === commentId);
+
+      let candidatePin: PinThread | undefined;
+      let updated: PinThread;
+      let usedFallback = false;
+
+      try {
+        const patched = await client.updatePinComment(pr, commentId, (latest) => {
+          const next = mergePinReply(latest, reply);
+          candidatePin = next;
+          return next;
+        });
+        updated = preserveCachedFoldedState(patched, cachedPinBefore, 'reply');
+      } catch (err) {
+        if (!isPatchForbidden(err)) {
+          throw err;
+        }
+
+        await client.createReplyFallbackComment(pr, pinId, reply);
+        if (cachedPinBefore) {
+          updated = mergePinReply(cachedPinBefore, reply);
+        } else if (candidatePin) {
+          updated = candidatePin;
+        } else {
+          throw err;
+        }
+        usedFallback = true;
+      }
+
+      const existing = this.cache.get(key);
+      const nextPins = upsertPinInList(existing?.pins ?? [], updated);
+      if (this.globalGeneration === startGlobalGen) {
+        this.bumpGeneration(key);
+        this.setCacheEntry(key, {
+          pins: nextPins,
+          lastSyncedAt,
+          ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+          ...(existing?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: existing.rateLimitRemaining }
+            : {}),
+        });
+        await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+      }
+
+      return {
+        pin: updated,
+        pins: nextPins,
+        lastSyncedAt,
+        ...(usedFallback ? { usedFallback: true } : {}),
+      };
+    });
+  }
+
+  async setPinStatus(
+    pr: PrRef,
+    pinId: string,
+    status: PinStatus,
+    actor: string,
+    githubCommentId?: number,
+    commitSha?: string
+  ): Promise<PinMutationResult> {
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const startGlobalGen = this.globalGeneration;
+      const lastSyncedAt = new Date().toISOString();
+
+      if (pr.isDemo) {
+        const current = await getDemoPins(pr);
+        const target = current.find((p) => p.id === pinId);
+        if (!target) {
+          throw new Error(`Demo pin ${pinId} not found`);
+        }
+        const updated = applyPinStatus(target, status, actor, commitSha, lastSyncedAt);
+        const nextPins = upsertPinInList(current, updated);
+        await saveDemoPins(pr, nextPins);
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        return { pin: updated, pins: nextPins, lastSyncedAt };
+      }
+
+      await this.hydrateCache(pr, true);
+      const commentId = await this.resolveCommentId(pr, pinId, githubCommentId);
+      const client = await this.getGithubClient();
+
+      const cachedPinBefore = this.cache
+        .get(key)
+        ?.pins.find((p) => p.id === pinId || p.githubCommentId === commentId);
+
+      let candidatePin: PinThread | undefined;
+      let updated: PinThread;
+      let usedFallback = false;
+
+      try {
+        const patched = await client.updatePinComment(pr, commentId, (latest) => {
+          const next = applyPinStatus(latest, status, actor, commitSha, lastSyncedAt);
+          candidatePin = next;
+          return next;
+        });
+        updated = preserveCachedFoldedState(patched, cachedPinBefore, 'status');
+      } catch (err) {
+        if (!isPatchForbidden(err)) {
+          throw err;
+        }
+
+        const trimmedSha = commitSha?.trim();
+        const patch: PinStatusFallbackPatch = {
+          pinId,
+          status,
+          actor,
+          updatedAt: lastSyncedAt,
+          ...(trimmedSha ? { commitSha: trimmedSha } : {}),
+        };
+        await client.createStatusFallbackComment(pr, patch);
+
+        if (cachedPinBefore) {
+          updated = applyPinStatus(cachedPinBefore, status, actor, commitSha, lastSyncedAt);
+        } else if (candidatePin) {
+          updated = candidatePin;
+        } else {
+          throw err;
+        }
+        usedFallback = true;
+      }
+
+      const existing = this.cache.get(key);
+      const nextPins = upsertPinInList(existing?.pins ?? [], updated);
+      if (this.globalGeneration === startGlobalGen) {
+        this.bumpGeneration(key);
+        this.setCacheEntry(key, {
+          pins: nextPins,
+          lastSyncedAt,
+          ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+          ...(existing?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: existing.rateLimitRemaining }
+            : {}),
+        });
+        await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+      }
+
+      return {
+        pin: updated,
+        pins: nextPins,
+        lastSyncedAt,
+        ...(usedFallback ? { usedFallback: true } : {}),
+      };
+    });
+  }
+
+  async attachLinearIssue(
+    pr: PrRef,
+    pinId: string,
+    linearIssue: LinearIssueLink,
+    actor: string,
+    githubCommentId?: number
+  ): Promise<PinMutationResult> {
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const startGlobalGen = this.globalGeneration;
+      const lastSyncedAt = new Date().toISOString();
+
+      if (pr.isDemo) {
+        const current = await getDemoPins(pr);
+        const target = current.find((p) => p.id === pinId);
+        if (!target) {
+          throw new Error(`Demo pin ${pinId} not found`);
+        }
+        const updated = applyLinearIssue(target, linearIssue, lastSyncedAt);
+        const nextPins = upsertPinInList(current, updated);
+        await saveDemoPins(pr, nextPins);
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        return { pin: updated, pins: nextPins, lastSyncedAt };
+      }
+
+      await this.hydrateCache(pr, true);
+      const commentId = await this.resolveCommentId(pr, pinId, githubCommentId);
+      const client = await this.getGithubClient();
+
+      const cachedPinBefore = this.cache
+        .get(key)
+        ?.pins.find((p) => p.id === pinId || p.githubCommentId === commentId);
+
+      let candidatePin: PinThread | undefined;
+      let updated: PinThread;
+      let usedFallback = false;
+
+      try {
+        const patched = await client.updatePinComment(pr, commentId, (latest) => {
+          const next = applyLinearIssue(latest, linearIssue, lastSyncedAt);
+          candidatePin = next;
+          return next;
+        });
+        updated = preserveCachedFoldedState(patched, cachedPinBefore, 'linear');
+      } catch (err) {
+        if (!isPatchForbidden(err)) {
+          throw err;
+        }
+
+        const patch: PinStatusFallbackPatch = {
+          pinId,
+          actor,
+          updatedAt: lastSyncedAt,
+          linearIssue,
+        };
+        await client.createStatusFallbackComment(pr, patch);
+
+        if (cachedPinBefore) {
+          updated = applyLinearIssue(cachedPinBefore, linearIssue, lastSyncedAt);
+        } else if (candidatePin) {
+          updated = candidatePin;
+        } else {
+          throw err;
+        }
+        usedFallback = true;
+      }
+
+      const existing = this.cache.get(key);
+      const nextPins = upsertPinInList(existing?.pins ?? [], updated);
+      if (this.globalGeneration === startGlobalGen) {
+        this.bumpGeneration(key);
+        this.setCacheEntry(key, {
+          pins: nextPins,
+          lastSyncedAt,
+          ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+          ...(existing?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: existing.rateLimitRemaining }
+            : {}),
+        });
+        await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+      }
+
+      return {
+        pin: updated,
+        pins: nextPins,
+        lastSyncedAt,
+        ...(usedFallback ? { usedFallback: true } : {}),
+      };
+    });
+  }
+
+  async deletePin(
+    pr: PrRef,
+    pinId: string,
+    githubCommentId?: number
+  ): Promise<DeletePinResult> {
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const startGlobalGen = this.globalGeneration;
+      const lastSyncedAt = new Date().toISOString();
+
+      if (pr.isDemo) {
+        const current = await getDemoPins(pr);
+        const nextPins = current.filter((p) => p.id !== pinId);
+        await saveDemoPins(pr, nextPins);
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        return { pins: nextPins, lastSyncedAt };
+      }
+
+      await this.hydrateCache(pr, true);
+      const commentId = await this.resolveCommentId(pr, pinId, githubCommentId);
+      const client = await this.getGithubClient();
+      await client.deletePinComment(pr, commentId);
+
+      const existing = this.cache.get(key);
+      const nextPins = (existing?.pins ?? []).filter(
+        (p) => p.id !== pinId && p.githubCommentId !== commentId
+      );
+      if (this.globalGeneration === startGlobalGen) {
+        this.bumpGeneration(key);
+        this.setCacheEntry(key, {
+          pins: nextPins,
+          lastSyncedAt,
+          ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+          ...(existing?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: existing.rateLimitRemaining }
+            : {}),
+        });
+        await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+      }
+
+      return { pins: nextPins, lastSyncedAt };
+    });
+  }
+}

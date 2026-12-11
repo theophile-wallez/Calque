@@ -1,0 +1,1016 @@
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  Bug,
+  Check,
+  CheckCircle2,
+  ChevronRight,
+  Code2,
+  ExternalLink,
+  HelpCircle,
+  Link2,
+  Loader2,
+  Palette,
+  Play,
+  RotateCcw,
+  Send,
+  Sparkles,
+  Trash2,
+  Type,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { buildIdeUrl } from '../../shared/protocol';
+import type {
+  ActionStep,
+  DebugSourceInfo,
+  ElementAnchor,
+  IdeScheme,
+  MotionClip,
+  PinCategory,
+  PinContext,
+  PinStatus,
+  PinThread,
+} from '../../shared/types';
+import { MotionPlayer } from './MotionPlayer';
+
+export interface CreatePinPayload {
+  body: string;
+  category: PinCategory;
+  replaySteps?: ActionStep[];
+  motionClip?: MotionClip;
+}
+
+export interface PinPopoverCreateProps {
+  mode: 'create';
+  anchor: ElementAnchor;
+  context: PinContext;
+  position: { x: number; y: number };
+  recentSteps: ActionStep[];
+  attachedMotionClip: MotionClip | null;
+  author: string;
+  ideScheme?: IdeScheme;
+  onRecordMotion: () => void;
+  onClearMotionClip?: () => void;
+  onSubmit: (payload: CreatePinPayload) => void;
+  onCancel: () => void;
+}
+
+export interface PinPopoverViewProps {
+  mode: 'view';
+  pin: PinThread;
+  position: { x: number; y: number };
+  isResolvedOnPage: boolean;
+  isReplaying: boolean;
+  ideScheme: IdeScheme;
+  movingToLinear?: boolean;
+  onClose: () => void;
+  onReply: (body: string) => void;
+  onSetStatus: (status: PinStatus) => void;
+  onCopyDeepLink: () => void;
+  onMoveToLinear: () => void;
+  onDelete: () => void;
+  onReplay: (steps: ActionStep[]) => void;
+  onCopyForAi: () => void;
+}
+
+export type PinPopoverProps = PinPopoverCreateProps | PinPopoverViewProps;
+
+const CATEGORIES: Array<{ id: PinCategory; label: string; icon: React.ReactNode }> = [
+  { id: 'design', label: 'Design', icon: <Palette size={11} /> },
+  { id: 'motion', label: 'Motion', icon: <Activity size={11} /> },
+  { id: 'copy', label: 'Copy', icon: <Type size={11} /> },
+  { id: 'bug', label: 'Bug', icon: <Bug size={11} /> },
+  { id: 'question', label: 'Question', icon: <HelpCircle size={11} /> },
+];
+
+function formatRelativeTime(iso: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 15) return 'just now';
+  if (diffSec < 60) return `${diffSec}s ago`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  return `${days}d ago`;
+}
+
+function getInitials(name: string): string {
+  const clean = name.trim();
+  if (!clean) return '?';
+  const parts = clean.split(/[\s_-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return ((parts[0]?.[0] ?? '') + (parts[1]?.[0] ?? '')).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function elementBadgeLabel(anchor: ElementAnchor): string {
+  if (anchor.reactComponent) return anchor.reactComponent;
+  if (anchor.testId) return `[data-testid="${anchor.testId}"]`;
+  if (anchor.ariaLabel) return `"${anchor.ariaLabel}"`;
+  if (anchor.textSnippet) return `"${anchor.textSnippet.slice(0, 32)}"`;
+  return anchor.cssSelector.slice(0, 40);
+}
+
+function formatDebugSourceLabel(source: DebugSourceInfo): string {
+  const normalized = source.fileName.replace(/\\/g, '/');
+  const base = normalized.split('/').pop() || source.fileName;
+  return source.lineNumber ? `${base}:${source.lineNumber}` : base;
+}
+
+const POPOVER_EASE = [0.23, 1, 0.32, 1] as const;
+
+interface PopoverRectState {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+function computePopoverCoords(
+  position: { x: number; y: number },
+  width: number,
+  height: number
+): PopoverRectState {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const margin = 12;
+  const bottomSafe = 72; // leave room for toolbar
+
+  let left = position.x + 22;
+  if (left + width > vw - margin) {
+    left = position.x - width - 22;
+  }
+  left = Math.max(margin, Math.min(left, vw - width - margin));
+
+  let top = position.y - 36;
+  if (top + height > vh - bottomSafe) {
+    top = vh - height - bottomSafe;
+  }
+  top = Math.max(margin, top);
+
+  return { left, top, width, height };
+}
+
+interface MorphLabelProps {
+  stateKey: string;
+  children: React.ReactNode;
+}
+
+const MorphLabel: React.FC<MorphLabelProps> = ({ stateKey, children }) => (
+  <span
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      position: 'relative',
+      overflow: 'hidden',
+    }}
+  >
+    <AnimatePresence mode="popLayout" initial={false}>
+      <motion.span
+        key={stateKey}
+        initial={{ opacity: 0, y: -8 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: 8 }}
+        transition={{ type: 'spring', duration: 0.26, bounce: 0 }}
+        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+      >
+        {children}
+      </motion.span>
+    </AnimatePresence>
+  </span>
+);
+
+export const PinPopover: React.FC<PinPopoverProps> = (props) => {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const [coords, setCoords] = useState<PopoverRectState>(() =>
+    computePopoverCoords(props.position, 392, 360)
+  );
+
+  // Create-mode state
+  const [category, setCategory] = useState<PinCategory>(
+    props.mode === 'create' && props.attachedMotionClip ? 'motion' : 'design'
+  );
+  const [body, setBody] = useState('');
+  const [includeSteps, setIncludeSteps] = useState(
+    props.mode === 'create' ? props.recentSteps.length > 0 : false
+  );
+  const [stepsExpanded, setStepsExpanded] = useState(false);
+  const [editableSteps, setEditableSteps] = useState<ActionStep[]>(
+    props.mode === 'create' ? props.recentSteps : []
+  );
+  const [localMotionClip, setLocalMotionClip] = useState<MotionClip | null>(
+    props.mode === 'create' ? props.attachedMotionClip : null
+  );
+
+  // View-mode state
+  const [replyText, setReplyText] = useState('');
+  const [copiedAi, setCopiedAi] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const copiedAiTimerRef = useRef<number | null>(null);
+  const copiedLinkTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedAiTimerRef.current !== null) window.clearTimeout(copiedAiTimerRef.current);
+      if (copiedLinkTimerRef.current !== null) window.clearTimeout(copiedLinkTimerRef.current);
+    };
+  }, []);
+
+  // Sync attachedMotionClip in create mode when a new recording finishes
+  useEffect(() => {
+    if (props.mode === 'create') {
+      setLocalMotionClip(props.attachedMotionClip);
+      if (props.attachedMotionClip) {
+        setCategory('motion');
+      }
+    }
+  }, [props.mode, props.mode === 'create' ? props.attachedMotionClip : null]);
+
+  // Reset view-mode transient states when switching pins
+  const viewPinId = props.mode === 'view' ? props.pin.id : null;
+  useEffect(() => {
+    setReplyText('');
+    setCopiedAi(false);
+    setCopiedLink(false);
+    setConfirmDelete(false);
+  }, [viewPinId]);
+
+  // Auto-focus textarea in create mode
+  useEffect(() => {
+    if (props.mode === 'create') {
+      const id = window.setTimeout(() => {
+        textareaRef.current?.focus();
+      }, 20);
+      return () => window.clearTimeout(id);
+    }
+    return undefined;
+  }, [props.mode]);
+
+  // Smart viewport clamping + ResizeObserver for dynamic height changes (e.g. expanding steps)
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    const clampToViewport = () => {
+      const width = el?.offsetWidth || 392;
+      const height = el?.offsetHeight || 360;
+      const next = computePopoverCoords(props.position, width, height);
+      setCoords((prev) =>
+        prev.left === next.left &&
+        prev.top === next.top &&
+        prev.width === next.width &&
+        prev.height === next.height
+          ? prev
+          : next
+      );
+    };
+
+    clampToViewport();
+
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+    const observer = new ResizeObserver(() => {
+      clampToViewport();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [
+    props.position.x,
+    props.position.y,
+    props.mode,
+    viewPinId,
+    stepsExpanded,
+    localMotionClip,
+    props.mode === 'view' ? props.pin.replies.length : 0,
+    props.mode === 'view' ? props.pin.status : null,
+  ]);
+
+  // Origin-aware transformOrigin pointing right back at the pin trigger
+  const originX = Math.max(0, Math.min(coords.width, Math.round(props.position.x - coords.left)));
+  const originY = Math.max(0, Math.min(coords.height, Math.round(props.position.y - coords.top)));
+  const transformOrigin = `${originX}px ${originY}px`;
+
+  if (props.mode === 'create') {
+    const canSubmit = body.trim().length > 0;
+    const createIdeScheme: IdeScheme = props.ideScheme ?? 'cursor';
+
+    const handleSubmit = () => {
+      if (!canSubmit) return;
+      props.onSubmit({
+        body: body.trim(),
+        category,
+        replaySteps: includeSteps && editableSteps.length > 0 ? editableSteps : undefined,
+        motionClip: localMotionClip ?? undefined,
+      });
+    };
+
+    const removeStep = (idx: number) => {
+      setEditableSteps((prev) => prev.filter((_, i) => i !== idx));
+    };
+
+    const handleClearMotion = () => {
+      setLocalMotionClip(null);
+      props.onClearMotionClip?.();
+    };
+
+    return (
+      <motion.div
+        ref={cardRef}
+        className="pinpr-popover"
+        style={{
+          left: coords.left,
+          top: coords.top,
+          transformOrigin,
+        }}
+        initial={{ opacity: 0, scale: 0.96, y: 4 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{
+          opacity: 0,
+          scale: 0.96,
+          y: 2,
+          transition: { duration: 0.13, ease: POPOVER_EASE },
+        }}
+        transition={{ duration: 0.2, ease: POPOVER_EASE }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="pinpr-popover-header">
+          <div className="pinpr-popover-header-left">
+            <span className="pinpr-pill pinpr-pill--open">
+              {props.anchor.region ? 'New Region Pin' : 'New Pin'}
+            </span>
+            <span style={{ fontSize: 11.5, color: 'var(--pinpr-text-muted)' }}>
+              as <strong style={{ color: 'var(--pinpr-text)' }}>{props.author}</strong>
+            </span>
+          </div>
+          <div className="pinpr-popover-header-right">
+            <button
+              type="button"
+              className="pinpr-icon-btn"
+              onClick={props.onCancel}
+              title="Cancel (Esc)"
+            >
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+
+        <div className="pinpr-popover-body pinpr-scroll">
+          {/* Captured element + IDE link + viewport context */}
+          <div className="pinpr-meta-strip">
+            <span className="pinpr-el-badge" title={props.anchor.cssSelector}>
+              <span className="pinpr-el-badge-tag">&lt;{props.anchor.tagName}&gt;</span>
+              <span>· {elementBadgeLabel(props.anchor)}</span>
+            </span>
+            {props.anchor.debugSource && (
+              <a
+                href={buildIdeUrl(props.anchor.debugSource, createIdeScheme)}
+                className="pinpr-ide-link"
+                title={`Open ${props.anchor.debugSource.fileName} in ${createIdeScheme}`}
+              >
+                <Code2 size={10} />
+                {formatDebugSourceLabel(props.anchor.debugSource)}
+                <ArrowUpRight size={10} />
+              </a>
+            )}
+            <span className="pinpr-ctx-badge">
+              {props.context.viewport.width}×{props.context.viewport.height} ·{' '}
+              {props.context.colorScheme === 'dark' ? 'Dark' : 'Light'}
+            </span>
+          </div>
+
+          {/* Category pills with gliding active highlight */}
+          <div className="pinpr-category-row">
+            {CATEGORIES.map((cat) => {
+              const isActive = category === cat.id;
+              return (
+                <motion.button
+                  key={cat.id}
+                  type="button"
+                  className={`pinpr-cat-btn ${isActive ? 'pinpr-cat-btn--active' : ''}`}
+                  style={{
+                    position: 'relative',
+                    background: isActive ? 'transparent' : undefined,
+                    borderColor: isActive ? 'transparent' : undefined,
+                  }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => setCategory(cat.id)}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="pinpr-cat-active"
+                      style={{
+                        position: 'absolute',
+                        inset: -1,
+                        borderRadius: 9999,
+                        background: 'var(--pinpr-accent-soft)',
+                        border: '1px solid rgba(250, 82, 15, 0.55)',
+                        pointerEvents: 'none',
+                      }}
+                      transition={{ type: 'spring', duration: 0.28, bounce: 0.12 }}
+                    />
+                  )}
+                  <span
+                    style={{
+                      position: 'relative',
+                      zIndex: 1,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    {cat.icon}
+                    {cat.label}
+                  </span>
+                </motion.button>
+              );
+            })}
+          </div>
+
+          {/* Comment body */}
+          <textarea
+            ref={textareaRef}
+            className="pinpr-textarea"
+            placeholder="Describe the design, motion, or copy tweak…"
+            value={body}
+            onChange={(e) => setBody(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                handleSubmit();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                props.onCancel();
+              }
+            }}
+          />
+
+          {/* Recent Action Replay Steps */}
+          {editableSteps.length > 0 && (
+            <div className="pinpr-section-card">
+              <div className="pinpr-section-row">
+                <label className="pinpr-checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={includeSteps}
+                    onChange={(e) => setIncludeSteps(e.target.checked)}
+                  />
+                  <span>Include recent actions ({editableSteps.length})</span>
+                </label>
+                <button
+                  type="button"
+                  className="pinpr-icon-btn"
+                  onClick={() => setStepsExpanded((v) => !v)}
+                  title={stepsExpanded ? 'Hide steps' : 'Preview & trim steps'}
+                >
+                  <motion.span
+                    animate={{ rotate: stepsExpanded ? 90 : 0 }}
+                    transition={{ duration: 0.18, ease: POPOVER_EASE }}
+                    style={{ display: 'inline-flex', alignItems: 'center' }}
+                  >
+                    <ChevronRight size={14} />
+                  </motion.span>
+                </button>
+              </div>
+
+              <AnimatePresence initial={false}>
+                {stepsExpanded && includeSteps && (
+                  <motion.div
+                    key="pinpr-steps-collapse"
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={{ duration: 0.2, ease: POPOVER_EASE }}
+                    style={{ overflow: 'hidden' }}
+                  >
+                    <div className="pinpr-step-chips">
+                      {editableSteps.map((step, idx) => (
+                        <span key={`${step.t}-${idx}`} className="pinpr-step-chip">
+                          <span className="pinpr-step-chip-idx">{idx + 1}</span>
+                          <span className="pinpr-step-chip-text" title={step.label}>
+                            {step.label}
+                          </span>
+                          <button
+                            type="button"
+                            className="pinpr-step-chip-remove"
+                            onClick={() => removeStep(idx)}
+                            title="Remove step"
+                          >
+                            <X size={11} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+
+          {/* Attached Motion Clip */}
+          {localMotionClip ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="pinpr-section-row">
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: '#fcd34d', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Activity size={12} />
+                  Attached Motion Clip
+                </span>
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                  onClick={handleClearMotion}
+                >
+                  <X size={11} />
+                  Remove
+                </button>
+              </div>
+              <MotionPlayer clip={localMotionClip} compact />
+            </div>
+          ) : (
+            <div className="pinpr-section-row">
+              <button
+                type="button"
+                className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                onClick={props.onRecordMotion}
+              >
+                <Activity size={12} />
+                Attach Motion Clip
+              </button>
+              <span style={{ fontSize: 11, color: 'var(--pinpr-text-subtle)' }}>
+                ⌘/Ctrl + Enter to post
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="pinpr-popover-footer">
+          <div className="pinpr-footer-actions">
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--secondary"
+              onClick={props.onCancel}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--primary"
+              disabled={!canSubmit}
+              onClick={handleSubmit}
+            >
+              <Send size={12} />
+              Post Pin
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    );
+  }
+
+  // ==================== View Mode ====================
+  const { pin } = props;
+  const isFixed = pin.status === 'fixed';
+  const isResolved = pin.status === 'resolved';
+  const shortFixedSha = pin.fixedCommitSha ? pin.fixedCommitSha.slice(0, 7) : undefined;
+
+  const handleReplySubmit = () => {
+    const trimmed = replyText.trim();
+    if (!trimmed) return;
+    props.onReply(trimmed);
+    setReplyText('');
+  };
+
+  const handleCopyAi = () => {
+    props.onCopyForAi();
+    setCopiedAi(true);
+    if (copiedAiTimerRef.current !== null) window.clearTimeout(copiedAiTimerRef.current);
+    copiedAiTimerRef.current = window.setTimeout(() => {
+      setCopiedAi(false);
+      copiedAiTimerRef.current = null;
+    }, 1800);
+  };
+
+  const handleCopyLink = () => {
+    props.onCopyDeepLink();
+    setCopiedLink(true);
+    if (copiedLinkTimerRef.current !== null) window.clearTimeout(copiedLinkTimerRef.current);
+    copiedLinkTimerRef.current = window.setTimeout(() => {
+      setCopiedLink(false);
+      copiedLinkTimerRef.current = null;
+    }, 1800);
+  };
+
+  const handleDeleteClick = () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    props.onDelete();
+  };
+
+  return (
+    <motion.div
+      ref={cardRef}
+      className="pinpr-popover"
+      style={{
+        left: coords.left,
+        top: coords.top,
+        transformOrigin,
+      }}
+      initial={{ opacity: 0, scale: 0.96, y: 4 }}
+      animate={{ opacity: 1, scale: 1, y: 0 }}
+      exit={{
+        opacity: 0,
+        scale: 0.96,
+        y: 2,
+        transition: { duration: 0.13, ease: POPOVER_EASE },
+      }}
+      transition={{ duration: 0.2, ease: POPOVER_EASE }}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="pinpr-popover-header">
+        <div className="pinpr-popover-header-left" style={{ flexWrap: 'wrap' }}>
+          <span
+            className={`pinpr-pill ${
+              isFixed
+                ? 'pinpr-pill--fixed'
+                : isResolved
+                  ? 'pinpr-pill--resolved'
+                  : 'pinpr-pill--open'
+            }`}
+          >
+            {isResolved ? (
+              <CheckCircle2 size={11} />
+            ) : isFixed ? (
+              <Wrench size={10} />
+            ) : null}
+            {isFixed
+              ? shortFixedSha
+                ? `Fixed · to verify (${shortFixedSha})`
+                : 'Fixed · to verify'
+              : isResolved
+                ? 'Resolved'
+                : 'Open'}
+          </span>
+          <span className={`pinpr-pill pinpr-cat-${pin.category}`}>{pin.category}</span>
+          {!props.isResolvedOnPage && (
+            <span
+              className="pinpr-ctx-badge"
+              style={{ color: '#fcd34d', borderColor: 'rgba(245, 158, 11, 0.35)' }}
+            >
+              Hidden / Detached
+            </span>
+          )}
+        </div>
+        <div className="pinpr-popover-header-right">
+          {pin.githubCommentUrl && (
+            <a
+              href={pin.githubCommentUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="pinpr-gh-link"
+              title="Open comment in GitHub PR"
+            >
+              Open in PR
+              <ExternalLink size={11} />
+            </a>
+          )}
+          <button
+            type="button"
+            className="pinpr-icon-btn"
+            onClick={props.onClose}
+            title="Close (Esc)"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div className="pinpr-popover-body pinpr-scroll">
+        {/* Author + timestamp + Linear badge/action */}
+        <div className="pinpr-author-row">
+          <div className="pinpr-author-info">
+            <span className="pinpr-avatar">
+              {pin.authorAvatar ? (
+                <img src={pin.authorAvatar} alt={pin.author} />
+              ) : (
+                getInitials(pin.author)
+              )}
+            </span>
+            <span className="pinpr-author-name">{pin.author}</span>
+            <span className="pinpr-time" title={pin.createdAt}>
+              · {formatRelativeTime(pin.createdAt)}
+            </span>
+          </div>
+
+          {pin.linearIssue ? (
+            <a
+              href={pin.linearIssue.url}
+              target="_blank"
+              rel="noreferrer"
+              className="pinpr-linear-badge"
+              title={`Open Linear issue ${pin.linearIssue.identifier}`}
+            >
+              {pin.linearIssue.identifier}
+              <ArrowUpRight size={10} />
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--linear pinpr-btn--sm"
+              style={{ height: 22, padding: '0 7px', fontSize: 10.5 }}
+              disabled={props.movingToLinear}
+              onClick={props.onMoveToLinear}
+              title="Create a follow-up Linear issue for this pin"
+            >
+              {props.movingToLinear ? (
+                <Loader2 size={10} className="pinpr-spin" />
+              ) : (
+                <ArrowRight size={10} />
+              )}
+              Linear
+            </button>
+          )}
+        </div>
+
+        {/* Element + IDE link + context strip */}
+        <div className="pinpr-meta-strip">
+          <span className="pinpr-el-badge" title={pin.anchor.cssSelector}>
+            <span className="pinpr-el-badge-tag">&lt;{pin.anchor.tagName}&gt;</span>
+            <span>· {elementBadgeLabel(pin.anchor)}</span>
+          </span>
+          {pin.anchor.debugSource && (
+            <a
+              href={buildIdeUrl(pin.anchor.debugSource, props.ideScheme)}
+              className="pinpr-ide-link"
+              title={`Open ${pin.anchor.debugSource.fileName} in ${props.ideScheme}`}
+            >
+              <Code2 size={10} />
+              {formatDebugSourceLabel(pin.anchor.debugSource)}
+              <ArrowUpRight size={10} />
+            </a>
+          )}
+          <span className="pinpr-ctx-badge">
+            {pin.context.viewport.width}×{pin.context.viewport.height} ·{' '}
+            {pin.context.colorScheme === 'dark' ? 'Dark' : 'Light'}
+          </span>
+        </div>
+
+        {/* Pin comment body */}
+        <div className="pinpr-comment-body">{pin.body}</div>
+
+        {/* Action Replay steps */}
+        {pin.replaySteps && pin.replaySteps.length > 0 && (
+          <div className="pinpr-section-card">
+            <div className="pinpr-section-row">
+              <span style={{ fontSize: 11.5, fontWeight: 600, color: '#cbd5e1' }}>
+                Recorded Steps ({pin.replaySteps.length})
+              </span>
+              <button
+                type="button"
+                className="pinpr-btn pinpr-btn--sky pinpr-btn--sm"
+                disabled={props.isReplaying}
+                onClick={() => props.onReplay(pin.replaySteps ?? [])}
+              >
+                {props.isReplaying ? (
+                  <Loader2 size={11} className="pinpr-spin" />
+                ) : (
+                  <Play size={11} />
+                )}
+                {props.isReplaying ? 'Replaying…' : 'Replay to reveal'}
+              </button>
+            </div>
+            <div className="pinpr-step-chips">
+              {pin.replaySteps.map((step, idx) => (
+                <span key={`${step.t}-${idx}`} className="pinpr-step-chip">
+                  <span className="pinpr-step-chip-idx">{idx + 1}</span>
+                  <span className="pinpr-step-chip-text" title={step.label}>
+                    {step.label}
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Embedded Motion Player */}
+        {pin.motionClip && <MotionPlayer clip={pin.motionClip} />}
+
+        {/* Replies */}
+        <AnimatePresence initial={false}>
+          {pin.replies.length > 0 && (
+            <motion.div
+              key="pinpr-replies-list"
+              className="pinpr-replies"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.18, ease: POPOVER_EASE }}
+            >
+              <AnimatePresence initial={false}>
+                {pin.replies.map((reply) => (
+                  <motion.div
+                    key={reply.id}
+                    className="pinpr-reply-item"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18, ease: POPOVER_EASE }}
+                  >
+                    <div className="pinpr-author-row">
+                      <div className="pinpr-author-info">
+                        <span className="pinpr-avatar">
+                          {reply.authorAvatar ? (
+                            <img src={reply.authorAvatar} alt={reply.author} />
+                          ) : (
+                            getInitials(reply.author)
+                          )}
+                        </span>
+                        <span className="pinpr-author-name">{reply.author}</span>
+                      </div>
+                      <span className="pinpr-time" title={reply.createdAt}>
+                        {formatRelativeTime(reply.createdAt)}
+                      </span>
+                    </div>
+                    <div className="pinpr-comment-body" style={{ fontSize: 12.5 }}>
+                      {reply.body}
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
+
+      {/* Footer: Reply input + 3-state Lifecycle + Copy link / Copy for AI / Delete */}
+      <div className="pinpr-popover-footer">
+        <div className="pinpr-reply-form">
+          <input
+            type="text"
+            className="pinpr-input"
+            placeholder="Write a reply… (⌘/Ctrl+Enter)"
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault();
+                handleReplySubmit();
+              } else if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleReplySubmit();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                props.onClose();
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="pinpr-btn pinpr-btn--primary pinpr-btn--sm"
+            style={{ height: 32, padding: '0 10px' }}
+            disabled={replyText.trim().length === 0}
+            onClick={handleReplySubmit}
+            title="Send reply"
+          >
+            <Send size={12} />
+          </button>
+        </div>
+
+        <div className="pinpr-footer-actions" style={{ flexWrap: 'wrap' }}>
+          <div className="pinpr-footer-group" style={{ flexWrap: 'wrap' }}>
+            {pin.status === 'open' && (
+              <>
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--violet pinpr-btn--sm"
+                  onClick={() => props.onSetStatus('fixed')}
+                  title="Mark as fixed so the reviewer can verify on the next preview deploy"
+                >
+                  <Wrench size={11} />
+                  Mark Fixed
+                </button>
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--emerald pinpr-btn--sm"
+                  onClick={() => props.onSetStatus('resolved')}
+                >
+                  <Check size={11} />
+                  Resolve
+                </button>
+              </>
+            )}
+
+            {pin.status === 'fixed' && (
+              <>
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--emerald pinpr-btn--sm"
+                  onClick={() => props.onSetStatus('resolved')}
+                >
+                  <Check size={11} />
+                  Verify &amp; Resolve
+                </button>
+                <button
+                  type="button"
+                  className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                  onClick={() => props.onSetStatus('open')}
+                >
+                  <RotateCcw size={11} />
+                  Reopen
+                </button>
+              </>
+            )}
+
+            {pin.status === 'resolved' && (
+              <button
+                type="button"
+                className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+                onClick={() => props.onSetStatus('open')}
+              >
+                <RotateCcw size={11} />
+                Reopen
+              </button>
+            )}
+
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+              style={{ minWidth: 88 }}
+              onClick={handleCopyLink}
+              title="Copy deep link (#pinpr=...) to share this pin"
+            >
+              <MorphLabel stateKey={copiedLink ? 'copied' : 'idle'}>
+                {copiedLink ? (
+                  <>
+                    <Check size={11} style={{ color: 'var(--pinpr-emerald)' }} />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 size={11} />
+                    <span>Copy link</span>
+                  </>
+                )}
+              </MorphLabel>
+            </button>
+
+            <button
+              type="button"
+              className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
+              style={{ minWidth: 98 }}
+              onClick={handleCopyAi}
+              title="Copy structured prompt for AI coding agent"
+            >
+              <MorphLabel stateKey={copiedAi ? 'copied' : 'idle'}>
+                {copiedAi ? (
+                  <>
+                    <Check size={11} style={{ color: 'var(--pinpr-emerald)' }} />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={11} />
+                    <span>Copy for AI</span>
+                  </>
+                )}
+              </MorphLabel>
+            </button>
+          </div>
+
+          <motion.button
+            type="button"
+            layout
+            style={{ borderRadius: confirmDelete ? 6 : 7 }}
+            transition={{ type: 'spring', duration: 0.26, bounce: 0 }}
+            className={
+              confirmDelete
+                ? 'pinpr-btn pinpr-btn--danger pinpr-btn--sm pinpr-motion-btn'
+                : 'pinpr-icon-btn pinpr-icon-btn--danger pinpr-motion-btn'
+            }
+            onClick={handleDeleteClick}
+            onBlur={() => setConfirmDelete(false)}
+            title={confirmDelete ? 'Click again to confirm deletion' : 'Delete pin'}
+          >
+            <MorphLabel stateKey={confirmDelete ? 'confirm' : 'idle'}>
+              {confirmDelete ? (
+                <span>Confirm?</span>
+              ) : (
+                <Trash2 size={13} />
+              )}
+            </MorphLabel>
+          </motion.button>
+        </div>
+      </div>
+    </motion.div>
+  );
+};

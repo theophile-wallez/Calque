@@ -1,0 +1,185 @@
+import { DEFAULT_SETTINGS, type ExtensionSettings, type PinThread, type PrRef } from './types';
+
+const STORAGE_PREFIX = 'pinpr:';
+const SETTINGS_KEY = `${STORAGE_PREFIX}settings`;
+
+const memoryFallback = new Map<string, string>();
+
+function hasChromeStorage(): boolean {
+  return (
+    typeof chrome !== 'undefined' &&
+    typeof chrome.storage !== 'undefined' &&
+    typeof chrome.storage.local !== 'undefined' &&
+    typeof chrome.storage.local.get === 'function' &&
+    typeof chrome.storage.local.set === 'function'
+  );
+}
+
+function getLocalStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage;
+    }
+    if (typeof globalThis !== 'undefined' && 'localStorage' in globalThis && globalThis.localStorage) {
+      return globalThis.localStorage;
+    }
+  } catch {
+    // Accessing localStorage can throw in restricted/sandboxed contexts.
+  }
+  return null;
+}
+
+async function readKey<T>(key: string): Promise<T | undefined> {
+  if (hasChromeStorage()) {
+    const result = await chrome.storage.local.get(key);
+    return result[key] as T | undefined;
+  }
+
+  if (memoryFallback.has(key)) {
+    const memRaw = memoryFallback.get(key) ?? null;
+    if (memRaw === null) {
+      return undefined;
+    }
+    try {
+      return JSON.parse(memRaw) as T;
+    } catch {
+      return undefined;
+    }
+  }
+
+  const ls = getLocalStorage();
+  let raw: string | null = null;
+  if (ls) {
+    try {
+      raw = ls.getItem(key);
+    } catch {
+      raw = null;
+    }
+  }
+  if (raw === null) {
+    return undefined;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+async function writeKey<T>(key: string, value: T): Promise<void> {
+  if (hasChromeStorage()) {
+    await chrome.storage.local.set({ [key]: value });
+    return;
+  }
+
+  const serialized = JSON.stringify(value);
+  const ls = getLocalStorage();
+  if (ls) {
+    try {
+      ls.setItem(key, serialized);
+      memoryFallback.delete(key);
+      return;
+    } catch {
+      // Fall back to in-memory storage on QuotaExceededError or restricted storage.
+    }
+  }
+  memoryFallback.set(key, serialized);
+}
+
+function demoPinsKey(pr: PrRef): string {
+  return `${STORAGE_PREFIX}demo:${pr.owner}/${pr.repo}#${pr.prNumber}`;
+}
+
+export async function getSettings(): Promise<ExtensionSettings> {
+  const stored = await readKey<Partial<ExtensionSettings>>(SETTINGS_KEY);
+  if (!stored || typeof stored !== 'object') {
+    return {
+      ...DEFAULT_SETTINGS,
+      urlRules: [...DEFAULT_SETTINGS.urlRules],
+      manualPrMap: { ...DEFAULT_SETTINGS.manualPrMap },
+    };
+  }
+
+  const merged: ExtensionSettings = {
+    githubToken: typeof stored.githubToken === 'string' ? stored.githubToken : DEFAULT_SETTINGS.githubToken,
+    githubOAuthClientId:
+      typeof stored.githubOAuthClientId === 'string'
+        ? stored.githubOAuthClientId
+        : DEFAULT_SETTINGS.githubOAuthClientId,
+    ideScheme:
+      stored.ideScheme === 'cursor' || stored.ideScheme === 'vscode' || stored.ideScheme === 'zed'
+        ? stored.ideScheme
+        : DEFAULT_SETTINGS.ideScheme,
+    soundNotifications:
+      typeof stored.soundNotifications === 'boolean'
+        ? stored.soundNotifications
+        : DEFAULT_SETTINGS.soundNotifications,
+    linearApiKey:
+      typeof stored.linearApiKey === 'string' ? stored.linearApiKey : DEFAULT_SETTINGS.linearApiKey,
+    linearTeamId:
+      typeof stored.linearTeamId === 'string' ? stored.linearTeamId : DEFAULT_SETTINGS.linearTeamId,
+    linearWorkspaceSlug:
+      typeof stored.linearWorkspaceSlug === 'string'
+        ? stored.linearWorkspaceSlug
+        : DEFAULT_SETTINGS.linearWorkspaceSlug,
+    urlRules: Array.isArray(stored.urlRules) ? stored.urlRules : [...DEFAULT_SETTINGS.urlRules],
+    manualPrMap:
+      stored.manualPrMap && typeof stored.manualPrMap === 'object'
+        ? { ...stored.manualPrMap }
+        : { ...DEFAULT_SETTINGS.manualPrMap },
+    pollIntervalMs:
+      typeof stored.pollIntervalMs === 'number' && stored.pollIntervalMs > 0
+        ? stored.pollIntervalMs
+        : DEFAULT_SETTINGS.pollIntervalMs,
+    demoPersona:
+      stored.demoPersona === 'Developer' || stored.demoPersona === 'Designer'
+        ? stored.demoPersona
+        : DEFAULT_SETTINGS.demoPersona,
+    autoActivate:
+      typeof stored.autoActivate === 'boolean' ? stored.autoActivate : DEFAULT_SETTINGS.autoActivate,
+  };
+
+  if (stored.githubUser) {
+    merged.githubUser = stored.githubUser;
+  }
+
+  return merged;
+}
+
+let settingsWriteQueue: Promise<unknown> = Promise.resolve();
+
+export function saveSettings(
+  partialOrUpdater:
+    | Partial<ExtensionSettings>
+    | ((current: ExtensionSettings) => Partial<ExtensionSettings>)
+): Promise<ExtensionSettings> {
+  const run = async (): Promise<ExtensionSettings> => {
+    const current = await getSettings();
+    const partial =
+      typeof partialOrUpdater === 'function' ? partialOrUpdater(current) : partialOrUpdater;
+    const next: ExtensionSettings = {
+      ...current,
+      ...partial,
+    };
+
+    if (partial.githubUser === undefined && 'githubUser' in partial) {
+      delete next.githubUser;
+    }
+
+    await writeKey(SETTINGS_KEY, next);
+    return next;
+  };
+
+  const nextOp = settingsWriteQueue.then(run, run);
+  settingsWriteQueue = nextOp.catch(() => undefined);
+  return nextOp;
+}
+
+export async function getDemoPins(pr: PrRef): Promise<PinThread[]> {
+  const stored = await readKey<PinThread[]>(demoPinsKey(pr));
+  return Array.isArray(stored) ? stored : [];
+}
+
+export async function saveDemoPins(pr: PrRef, pins: PinThread[]): Promise<void> {
+  await writeKey(demoPinsKey(pr), pins);
+}

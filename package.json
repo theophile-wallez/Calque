@@ -1,0 +1,37 @@
+{
+  "name": "pinpr",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Zero-backend Chromium extension for live DOM design review annotations synced directly to GitHub Pull Request comments.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx scripts/build.ts --watch",
+    "build": "tsx scripts/build.ts",
+    "build:dev": "tsx scripts/build.ts --dev",
+    "package": "tsx scripts/package.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "playground": "vite serve playground --port 4173",
+    "pinpr-cli": "tsx scripts/pinpr-cli.ts"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "motion": "^15.0.2",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.287",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.24.2",
+    "happy-dom": "^16.7.3",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}
