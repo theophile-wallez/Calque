@@ -1,28 +1,48 @@
+# Automatic commit-counted releases (same model as LichessNeo):
+# `src/manifest.ts` keeps only `<major>.<minor>` (BASE_VERSION).
+# The patch number is the number of commits since BASE_VERSION last changed,
+# so every commit on `main` gets a strictly higher version automatically —
+# nobody bumps versions by hand.
+#
+# Run manually on main (`gh workflow run release.yml --ref main`) or via GitHub UI.
 name: Release Extension
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Release tag (e.g. v0.2.0)'
-        required: true
-        type: string
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build & Publish Chrome Extension Release
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
 
+  version:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Checkout
+      - name: Checkout full history
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The version counts commits on main, so releases only come from main.
+      - name: Verify commit is on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$GITHUB_REF_NAME is not on main: push the commit to main first."
+            exit 1
+          fi
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -38,31 +58,38 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --registry=https://registry.npmjs.org
 
-      - name: Typecheck (strict TypeScript)
-        run: pnpm typecheck
+      - name: Compute release version
+        id: version
+        run: |
+          version=$(pnpm --silent version:print)
+          echo "Computed automatic version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Run unit & integration tests
-        run: pnpm test
-
-      - name: Build release extension
-        run: pnpm build
-
-      - name: Package Chrome extension zip
-        env:
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-        run: pnpm package "$RELEASE_TAG"
+  release:
+    needs: version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download packaged extension from CI
+        uses: actions/download-artifact@v4
+        with:
+          name: pinpr-chrome-extension
+          path: artifacts
 
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" artifacts/pinpr-chrome-*.zip artifacts/SHA256SUMS.txt --clobber
-          else
-            gh release create "$RELEASE_TAG" \
-              artifacts/pinpr-chrome-*.zip \
-              artifacts/SHA256SUMS.txt \
-              --title "PinPR $RELEASE_TAG" \
-              --generate-notes
+          if gh release view "v$VERSION" --json tagName >/dev/null 2>&1; then
+            echo "v$VERSION already has a release."
+            exit 0
           fi
+          gh release create "v$VERSION" \
+            "artifacts/pinpr-chrome-v$VERSION.zip" \
+            "artifacts/SHA256SUMS.txt" \
+            --target "$GITHUB_SHA" \
+            --title "PinPR v$VERSION" \
+            --generate-notes

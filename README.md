@@ -67,14 +67,19 @@ Open `http://localhost:4173` — the playground includes:
 
 ---
 
-## Development
+## Development & Releases
 
 ```bash
-pnpm dev         # Watch mode -> dist/ with dev-only extension hot reload (no dev server / no WS)
-pnpm build:dev   # One-shot dev build with hot reload enabled
-pnpm build       # Production minified build -> dist/ (hot reload code stripped out)
-pnpm typecheck   # Strict TypeScript check
-pnpm test        # Run Vitest suite (40 unit & integration tests)
+pnpm dev           # Watch mode -> dist/ with dev-only extension hot reload (no dev server / no WS)
+pnpm build:dev     # One-shot dev build with hot reload enabled
+pnpm build:release # Auto-versioned production minified build -> dist/ (hot reload stripped out)
+pnpm package       # Zip dist/ into artifacts/pinpr-chrome-v<version>.zip + SHA256SUMS.txt
+pnpm version:print # Print automatic commit-counted version (<BASE_VERSION>.<commits>)
+pnpm typecheck     # Strict TypeScript check
+pnpm test          # Run Vitest suite (75 unit & integration tests)
 ```
+
+- **Automatic versioning:** `src/manifest.ts` holds only `<major>.<minor>` (`BASE_VERSION`). The patch number is the number of git commits since `BASE_VERSION` last changed, so every commit on `main` gets a strictly higher version automatically (`0.2.0`, `0.2.1`, …).
+- **CI & Releases:** Every push/PR runs `.github/workflows/ci.yml` and uploads the packaged extension artifact. Trigger `.github/workflows/release.yml` (`gh workflow run release.yml --ref main`) to publish the versioned `.zip` as a GitHub Release.
 
 In dev mode (`pnpm dev`), load `dist/` once in `chrome://extensions` (with Developer mode on). Whenever you edit files and switch back to Chrome, the background worker hashes the bundles on disk, reloads the extension automatically, and open tabs reload onto the new content script.

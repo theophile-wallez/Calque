@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "tsx scripts/build.ts --watch",
     "build": "tsx scripts/build.ts",
+    "build:release": "tsx scripts/build.ts --release",
     "build:dev": "tsx scripts/build.ts --dev",
+    "version:print": "tsx scripts/version.ts",
     "package": "tsx scripts/package.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

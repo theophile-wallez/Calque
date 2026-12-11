@@ -535,7 +535,7 @@ export function Popup(): React.ReactElement {
             <span className="kbd">C</span> Pin · <span className="kbd">S</span> Slow-Mo ·{' '}
             <span className="kbd">R</span> Motion
           </span>
-          <span className="version-num">v0.2.0</span>
+          <span className="version-num">v{__PINPR_VERSION__}</span>
         </div>
       </motion.div>
     </MotionConfig>

@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -16,8 +21,11 @@ jobs:
     timeout-minutes: 10
 
     steps:
-      - name: Checkout
+      - name: Checkout (full history for automatic commit-counted versioning)
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -39,8 +47,8 @@ jobs:
       - name: Run unit & integration tests
         run: pnpm test
 
-      - name: Build release extension
-        run: pnpm build
+      - name: Build release extension (auto-versioned from git history)
+        run: pnpm build:release
 
       - name: Package Chrome extension zip & verify release invariants
         run: pnpm package
@@ -52,4 +60,5 @@ jobs:
           path: |
             artifacts/pinpr-chrome-*.zip
             artifacts/SHA256SUMS.txt
+          if-no-files-found: error
           retention-days: 30

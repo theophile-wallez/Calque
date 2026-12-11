@@ -1,12 +1,25 @@
 import * as esbuild from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseArgs } from 'node:util';
 import zlib from 'node:zlib';
+import { currentVersion, releaseVersion } from './lib/version';
+
+const { values } = parseArgs({
+  options: {
+    watch: { type: 'boolean', default: false },
+    dev: { type: 'boolean', default: false },
+    release: { type: 'boolean', default: false },
+    version: { type: 'string' },
+  },
+});
 
 const root = process.cwd();
 const distDir = path.join(root, 'dist');
-const watch = process.argv.includes('--watch');
-const isDev = watch || process.argv.includes('--dev');
+const watch = values.watch;
+const isDev = watch || values.dev;
+const isRelease = values.release;
+const buildVersion = values.version ?? (isRelease ? releaseVersion(root) : currentVersion(root));
 
 function ensureDir(dir: string) {
   fs.mkdirSync(dir, { recursive: true });
@@ -141,9 +154,13 @@ function copyStaticAssets() {
   ensureDir(distDir);
   ensureDir(path.join(distDir, 'icons'));
 
-  fs.copyFileSync(
-    path.join(root, 'public', 'manifest.json'),
-    path.join(distDir, 'manifest.json')
+  const manifestRaw = fs.readFileSync(path.join(root, 'public', 'manifest.json'), 'utf8');
+  const manifestObj = JSON.parse(manifestRaw) as Record<string, unknown>;
+  manifestObj.version = buildVersion;
+  fs.writeFileSync(
+    path.join(distDir, 'manifest.json'),
+    `${JSON.stringify(manifestObj, null, 2)}\n`,
+    'utf8'
   );
 
   for (const size of [16, 32, 48, 128]) {
@@ -171,6 +188,7 @@ const commonOptions: esbuild.BuildOptions = {
     'process.env.NODE_ENV': JSON.stringify(isDev ? 'development' : 'production'),
     '__PINPR_DEV__': JSON.stringify(isDev),
     '__PINPR_STANDALONE__': 'false',
+    '__PINPR_VERSION__': JSON.stringify(buildVersion),
   },
   logLevel: 'info',
 };
@@ -221,6 +239,7 @@ const targets: esbuild.BuildOptions[] = [
       'process.env.NODE_ENV': JSON.stringify(isDev ? 'development' : 'production'),
       '__PINPR_DEV__': 'false',
       '__PINPR_STANDALONE__': 'true',
+      '__PINPR_VERSION__': JSON.stringify(buildVersion),
     },
   },
 ];
@@ -249,10 +268,10 @@ async function run() {
     fs.watch(path.join(root, 'src', 'popup', 'index.html'), syncStatic);
     fs.watch(path.join(root, 'src', 'options', 'index.html'), syncStatic);
 
-    console.log('[PinPR] Dev watch running (extension hot reload enabled) -> dist/');
+    console.log(`[PinPR] Dev watch running v${buildVersion} (extension hot reload enabled) -> dist/`);
   } else {
     await Promise.all(targets.map((t) => esbuild.build(t)));
-    console.log(`[PinPR] ${isDev ? 'Dev' : 'Release'} build complete -> dist/`);
+    console.log(`[PinPR] ${isDev ? 'Dev' : 'Release'} build v${buildVersion} complete -> dist/`);
   }
 }
 
