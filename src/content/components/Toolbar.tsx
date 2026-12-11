@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Gauge,
+  GitCompareArrows,
   GitPullRequest,
   GripVertical,
   Inbox,
@@ -18,7 +19,7 @@ import {
 import type { PrRef, SyncState } from '../../shared/types';
 import type { SlowMoRate } from '../main-world';
 
-export type OverlayMode = 'idle' | 'pin' | 'inspect' | 'recording';
+export type OverlayMode = 'idle' | 'pin' | 'inspect' | 'recording' | 'impact';
 
 export interface ToolbarProps {
   mode: OverlayMode;
@@ -28,6 +29,7 @@ export interface ToolbarProps {
   pinsVisible: boolean;
   openPinsCount: number;
   fixedPinsCount?: number;
+  impactCount?: number;
   soundNotifications: boolean;
   pr: PrRef | null;
   syncStatus: SyncState['status'];
@@ -37,6 +39,7 @@ export interface ToolbarProps {
   onToggleSlowMo: () => void;
   onToggleRecordMotion: () => void;
   onToggleInspect: () => void;
+  onToggleImpact: () => void;
   onToggleInbox: () => void;
   onTogglePinsVisible: () => void;
   onToggleSound: () => void;
@@ -44,8 +47,8 @@ export interface ToolbarProps {
   onToggleDemoPersona: () => void;
 }
 
-type ExclusiveModeTool = 'pin' | 'inspect' | 'recording';
-type ToolTipId = ExclusiveModeTool | 'freeze' | 'slowmo' | 'inbox' | 'visibility' | 'sound' | 'pr' | 'persona';
+type ActivePillTool = 'pin' | 'inspect' | 'recording' | 'impact';
+type ToolTipId = ActivePillTool | 'freeze' | 'slowmo' | 'inbox' | 'visibility' | 'sound' | 'pr' | 'persona';
 
 const TOOLTIP_OPEN_DELAY_MS = 360;
 const TOOLTIP_COOLDOWN_MS = 250;
@@ -62,6 +65,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   pinsVisible,
   openPinsCount,
   fixedPinsCount = 0,
+  impactCount = 0,
   soundNotifications,
   pr,
   syncStatus,
@@ -71,6 +75,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   onToggleSlowMo,
   onToggleRecordMotion,
   onToggleInspect,
+  onToggleImpact,
   onToggleInbox,
   onTogglePinsVisible,
   onToggleSound,
@@ -240,19 +245,21 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
   const isSlowMo = timeScale !== 1;
 
-  // Shared layoutId is strictly scoped to the 3 mutually exclusive overlay modes
-  const activeModeTool: ExclusiveModeTool | null =
+  // Shared layoutId is strictly scoped to the 4 mutually exclusive overlay modes
+  const activeModeTool: ActivePillTool | null =
     mode === 'recording'
       ? 'recording'
       : mode === 'pin'
         ? 'pin'
         : mode === 'inspect'
           ? 'inspect'
-          : null;
+          : mode === 'impact'
+            ? 'impact'
+            : null;
 
   const renderModeActivePill = (
-    tool: ExclusiveModeTool,
-    variant: 'accent' | 'sky' | 'recording'
+    tool: ActivePillTool,
+    variant: 'accent' | 'sky' | 'recording' | 'emerald'
   ) => {
     if (activeModeTool !== tool) return null;
     return (
@@ -493,6 +500,38 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
             <Crosshair size={15} />
           </span>
           {renderTooltip('inspect', 'Design inspector', 'I')}
+        </motion.button>
+
+        {/* PR Impact / Diff Lens (D) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            mode === 'impact' ? 'pinpr-tool-btn--emerald pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleImpact}
+          onMouseEnter={() => handleToolEnter('impact')}
+          onMouseLeave={() => handleToolLeave('impact')}
+          onFocus={() => handleToolEnter('impact')}
+          onBlur={() => handleToolLeave('impact')}
+          aria-label={
+            mode === 'impact' && impactCount > 0
+              ? `PR Impact Lens (${impactCount} highlighted)`
+              : 'PR Impact Lens (D)'
+          }
+          aria-pressed={mode === 'impact'}
+        >
+          {renderModeActivePill('impact', 'emerald')}
+          <span className="pinpr-tool-btn-inner">
+            <GitCompareArrows size={15} />
+            {mode === 'impact' && impactCount > 0 && (
+              <span className="pinpr-tool-badge pinpr-tool-badge--emerald">
+                {impactCount}
+              </span>
+            )}
+          </span>
+          {renderTooltip('impact', 'PR Impact Lens', 'D')}
         </motion.button>
 
         {/* Inbox Drawer (B) */}

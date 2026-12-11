@@ -32,10 +32,12 @@ import {
   type PinReply,
   type PinStatus,
   type PinThread,
+  type PrImpactSummary,
   type PrRef,
   type RuntimeMessage,
   type SyncState,
 } from '../../shared/types';
+import { buildDemoPrImpact } from '../../shared/diff-analyzer';
 import { normalizeRoute, parsePrInput } from '../../shared/url-matcher';
 import {
   PINPR_HOST_ID,
@@ -47,6 +49,11 @@ import {
   type ResolvedAnchor,
 } from '../anchor';
 import { FreezeController } from '../freeze';
+import {
+  projectImpactElements,
+  scanPageForPrImpact,
+  type MatchedImpactElement,
+} from '../impact';
 import {
   inspectElementStyles,
   measureElementDistances,
@@ -61,6 +68,7 @@ import {
   type ReplayProgress,
 } from '../recorder';
 import { playPinNotificationSound, type NotificationSoundKind } from '../sound';
+import { ImpactOverlay } from './ImpactOverlay';
 import { InboxDrawer } from './InboxDrawer';
 import { InspectorTooltip } from './InspectorTooltip';
 import {
@@ -590,6 +598,19 @@ const AppInner: React.FC<AppProps> = ({
   // Replay state
   const [isReplaying, setIsReplaying] = useState(false);
   const [replayHighlightRect, setReplayHighlightRect] = useState<HighlightRect | null>(null);
+
+  // PR Impact / Diff Lens state
+  const [impactSummary, setImpactSummary] = useState<PrImpactSummary | null>(null);
+  const [impactMatches, setImpactMatches] = useState<MatchedImpactElement[]>([]);
+  const [impactLoading, setImpactLoading] = useState(false);
+  const [impactError, setImpactError] = useState<string | undefined>(undefined);
+  const impactPrKeyRef = useRef<string | null>(null);
+  const impactSummaryRef = useRef<PrImpactSummary | null>(null);
+  impactSummaryRef.current = impactSummary;
+  const impactMatchesRef = useRef<MatchedImpactElement[]>([]);
+  impactMatchesRef.current = impactMatches;
+  const impactFetchSeqRef = useRef(0);
+  const impactScanSeqRef = useRef(0);
 
   // Route, hash & geometry refresh tick
   const [currentRoute, setCurrentRoute] = useState<string>(() =>
@@ -1349,38 +1370,9 @@ const AppInner: React.FC<AppProps> = ({
     }
   }, [lockedInspectEl, layoutTick, resolveTick, currentRoute]);
 
-  // Pin mode (click & drag-to-select region) & Inspector mode (hover, Alt ruler, click-to-lock)
-  useEffect(() => {
-    lastHoveredElRef.current = null;
-    if (mode !== 'pin' && mode !== 'inspect') {
-      setPinHoverTarget(null);
-      setDragSelectionRect(null);
-      setInspectorState({ element: null, rect: null, styles: null });
-      return;
-    }
-
-    let hoverRaf: number | null = null;
-    let dragRaf: number | null = null;
-    let pendingDragRect: HighlightRect | null = null;
-    let lastClientX = 0;
-    let lastClientY = 0;
-
-    let dragState: {
-      active: boolean;
-      startX: number;
-      startY: number;
-      startTarget: HTMLElement | null;
-      isMarquee: boolean;
-    } | null = null;
-
-    const resolveTargetUnderCursor = (x: number, y: number): HTMLElement | null => {
-      const el = document.elementFromPoint(x, y);
-      if (!(el instanceof HTMLElement)) return null;
-      if (isInsidePinPrUi(el) || el.id === PINPR_HOST_ID) return null;
-      return el;
-    };
-
-    const finalizePinCapture = (
+  // Shared pin anchor capture pipeline (used by both Pin mode click/drag and PR Impact "Pin this change")
+  const capturePinForElement = useCallback(
+    (
       targetEl: HTMLElement,
       anchorX: number,
       anchorY: number,
@@ -1439,7 +1431,189 @@ const AppInner: React.FC<AppProps> = ({
           recentSteps,
         });
       })();
+    },
+    []
+  );
+
+  // Invalidate cached PR impact summary when the active PR changes
+  useEffect(() => {
+    const nextKey = pr ? prKey(pr) : null;
+    if (impactPrKeyRef.current !== null && impactPrKeyRef.current !== nextKey) {
+      impactPrKeyRef.current = null;
+      setImpactSummary(null);
+      setImpactMatches([]);
+      setImpactError(undefined);
+    }
+  }, [pr]);
+
+  // Fetch PR impact summary (demo mock in standalone/demo mode, GitHub PR files via background worker otherwise)
+  const fetchPrImpact = useCallback(
+    async (targetPr: PrRef | null, force = false) => {
+      const effectivePr = targetPr ?? (standalone ? DEFAULT_DEMO_PR : null);
+      if (!effectivePr) {
+        impactPrKeyRef.current = null;
+        setImpactSummary(null);
+        setImpactMatches([]);
+        setImpactLoading(false);
+        setImpactError(
+          'No PR linked to this page. Click "Link PR" in the toolbar to inspect changed files.'
+        );
+        return;
+      }
+
+      const key = prKey(effectivePr);
+      if (!force && impactSummaryRef.current && impactPrKeyRef.current === key) {
+        return;
+      }
+
+      impactFetchSeqRef.current += 1;
+      const seq = impactFetchSeqRef.current;
+
+      if (standalone || effectivePr.isDemo) {
+        const demoSummary = buildDemoPrImpact(effectivePr);
+        if (impactFetchSeqRef.current !== seq) return;
+        impactPrKeyRef.current = key;
+        setImpactSummary(demoSummary);
+        setImpactError(undefined);
+        setImpactLoading(false);
+        return;
+      }
+
+      setImpactLoading(true);
+      setImpactError(undefined);
+
+      const res = await sendRuntimeMessage<{ impact: PrImpactSummary }>({
+        type: 'FETCH_PR_FILES',
+        pr: effectivePr,
+        ...(force ? { force: true } : {}),
+      });
+
+      if (impactFetchSeqRef.current !== seq) return;
+
+      setImpactLoading(false);
+      if (res.ok && res.impact) {
+        impactPrKeyRef.current = key;
+        setImpactSummary(res.impact);
+        setImpactError(undefined);
+      } else {
+        setImpactError(res.ok ? 'Empty PR impact response.' : res.error);
+      }
+    },
+    [standalone]
+  );
+
+  // Trigger PR impact fetch when entering impact mode
+  useEffect(() => {
+    if (mode !== 'impact') return;
+    void fetchPrImpact(pr, false);
+  }, [mode, pr, fetchPrImpact]);
+
+  // Scan page for PR impact signals on route / structural DOM mutations + fast rAF scroll/resize projection
+  useEffect(() => {
+    if (mode !== 'impact' || !impactSummary) {
+      return;
+    }
+
+    let cancelled = false;
+    let mutationTimerId: number | null = null;
+    let rafId: number | null = null;
+
+    const runScan = () => {
+      impactScanSeqRef.current += 1;
+      const seq = impactScanSeqRef.current;
+      void scanPageForPrImpact(impactSummary, currentRoute).then((nextMatches) => {
+        if (cancelled || impactScanSeqRef.current !== seq) return;
+        impactMatchesRef.current = nextMatches;
+        setImpactMatches(nextMatches);
+      });
     };
+
+    const scheduleScan = () => {
+      if (mutationTimerId !== null) {
+        window.clearTimeout(mutationTimerId);
+      }
+      mutationTimerId = window.setTimeout(() => {
+        mutationTimerId = null;
+        runScan();
+      }, 260);
+    };
+
+    const scheduleProject = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        if (cancelled) return;
+        const current = impactMatchesRef.current;
+        if (current.length === 0) return;
+        const projected = projectImpactElements(current);
+        impactMatchesRef.current = projected;
+        setImpactMatches(projected);
+      });
+    };
+
+    runScan();
+
+    window.addEventListener('scroll', scheduleProject, { capture: true, passive: true });
+    window.addEventListener('resize', scheduleProject, { passive: true });
+
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined' && document.body) {
+      observer = new MutationObserver((mutations) => {
+        for (const m of mutations) {
+          if (m.type === 'childList' && !isInsidePinPrUi(m.target)) {
+            scheduleScan();
+            break;
+          }
+        }
+      });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      if (mutationTimerId !== null) window.clearTimeout(mutationTimerId);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', scheduleProject, { capture: true });
+      window.removeEventListener('resize', scheduleProject);
+      observer?.disconnect();
+    };
+  }, [mode, impactSummary, currentRoute]);
+
+  // Pin mode (click & drag-to-select region) & Inspector mode (hover, Alt ruler, click-to-lock)
+  useEffect(() => {
+    lastHoveredElRef.current = null;
+    if (mode !== 'pin' && mode !== 'inspect') {
+      setPinHoverTarget(null);
+      setDragSelectionRect(null);
+      setInspectorState({ element: null, rect: null, styles: null });
+      return;
+    }
+
+    let hoverRaf: number | null = null;
+    let dragRaf: number | null = null;
+    let pendingDragRect: HighlightRect | null = null;
+    let lastClientX = 0;
+    let lastClientY = 0;
+
+    let dragState: {
+      active: boolean;
+      startX: number;
+      startY: number;
+      startTarget: HTMLElement | null;
+      isMarquee: boolean;
+    } | null = null;
+
+    const resolveTargetUnderCursor = (x: number, y: number): HTMLElement | null => {
+      const el = document.elementFromPoint(x, y);
+      if (!(el instanceof HTMLElement)) return null;
+      if (isInsidePinPrUi(el) || el.id === PINPR_HOST_ID) return null;
+      return el;
+    };
+
+    const finalizePinCapture = capturePinForElement;
 
     const scheduleDragSelectionRect = (rect: HighlightRect | null) => {
       pendingDragRect = rect;
@@ -1679,7 +1853,7 @@ const AppInner: React.FC<AppProps> = ({
         document.body.style.cursor = prevCursor;
       }
     };
-  }, [mode]);
+  }, [mode, capturePinForElement]);
 
   // Compute live Inspector locked rect & Alt distance measurements
   const {
@@ -1836,6 +2010,9 @@ const AppInner: React.FC<AppProps> = ({
     } else if (key === 'i') {
       e.preventDefault();
       setMode((m) => (m === 'inspect' ? 'idle' : 'inspect'));
+    } else if (key === 'd') {
+      e.preventDefault();
+      setMode((m) => (m === 'impact' ? 'idle' : 'impact'));
     } else if (key === 'b') {
       e.preventDefault();
       setInboxOpen((o) => !o);
@@ -2671,6 +2848,48 @@ const AppInner: React.FC<AppProps> = ({
     setMode((m) => (m === 'inspect' ? 'idle' : 'inspect'));
   }, []);
 
+  const handleToggleImpact = useCallback(() => {
+    setMode((m) => (m === 'impact' ? 'idle' : 'impact'));
+  }, []);
+
+  const handleCloseImpact = useCallback(() => {
+    setMode((m) => (m === 'impact' ? 'idle' : m));
+  }, []);
+
+  const handleRefreshImpact = useCallback(() => {
+    void fetchPrImpact(pr, true);
+  }, [fetchPrImpact, pr]);
+
+  const handleNavigateImpactRoute = useCallback(
+    (route: string) => {
+      const targetRoute = normalizeRoute(route);
+      if (targetRoute === currentRoute) return;
+      try {
+        window.history.pushState({}, '', targetRoute);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+        setCurrentRoute(targetRoute);
+        pushToast(`Navigated to ${targetRoute}`, 'info', 2200);
+      } catch {
+        window.location.href = targetRoute;
+      }
+    },
+    [currentRoute, pushToast]
+  );
+
+  const handlePinImpactElement = useCallback(
+    (match: MatchedImpactElement) => {
+      if (!match.element.isConnected) {
+        pushToast('Element is no longer on the page — try refreshing PR Impact', 'error');
+        return;
+      }
+      const rect = match.element.getBoundingClientRect();
+      const centerX = rect.left + rect.width / 2;
+      const centerY = rect.top + rect.height / 2;
+      capturePinForElement(match.element, centerX, centerY);
+    },
+    [capturePinForElement, pushToast]
+  );
+
   const handleToggleInbox = useCallback(() => {
     setInboxOpen((o) => !o);
   }, []);
@@ -2726,6 +2945,20 @@ const AppInner: React.FC<AppProps> = ({
           distanceMeasurement={distanceMeasurement}
           debugSource={effectiveInspectorDebugSource}
           ideScheme={settings.ideScheme}
+        />
+
+        {/* PR Impact / Diff Lens Overlay (always mounted so AnimatePresence exit animations play) */}
+        <ImpactOverlay
+          active={mode === 'impact'}
+          loading={impactLoading}
+          error={impactError}
+          summary={impactSummary}
+          matches={impactMatches}
+          currentRoute={currentRoute}
+          onClose={handleCloseImpact}
+          onRefresh={handleRefreshImpact}
+          onNavigateRoute={handleNavigateImpactRoute}
+          onPinElement={handlePinImpactElement}
         />
 
         {/* Create / View Pin Popover with Origin-Aware Transitions (instant pin switching) */}
@@ -2919,6 +3152,7 @@ const AppInner: React.FC<AppProps> = ({
           pinsVisible={pinsVisible}
           openPinsCount={openPinsCount}
           fixedPinsCount={fixedPinsCount}
+          impactCount={impactMatches.length}
           soundNotifications={settings.soundNotifications}
           pr={pr}
           syncStatus={syncStatus}
@@ -2928,6 +3162,7 @@ const AppInner: React.FC<AppProps> = ({
           onToggleSlowMo={toggleSlowMo}
           onToggleRecordMotion={handleToggleRecordMotion}
           onToggleInspect={handleToggleInspect}
+          onToggleImpact={handleToggleImpact}
           onToggleInbox={handleToggleInbox}
           onTogglePinsVisible={handleTogglePinsVisible}
           onToggleSound={handleToggleSoundClick}

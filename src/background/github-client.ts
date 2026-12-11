@@ -6,11 +6,20 @@ import {
   serializeStatusFallbackComment,
   type PinStatusFallbackPatch,
 } from '../shared/protocol';
-import type { GithubUser, PinReply, PinThread, PrRef } from '../shared/types';
+import type {
+  GithubUser,
+  PinReply,
+  PinThread,
+  PrChangedFile,
+  PrFileStatus,
+  PrRef,
+} from '../shared/types';
 
 const GITHUB_API_BASE = 'https://api.github.com';
+const GITHUB_WEB_ORIGIN = 'https://github.com';
 const GITHUB_API_VERSION = '2022-11-28';
 const MAX_COMMENT_PAGES = 10;
+const MAX_PR_FILE_PAGES = 3;
 
 export class GithubApiError extends Error {
   override readonly name = 'GithubApiError';
@@ -55,6 +64,46 @@ interface GithubUserDto {
   login: string;
   name?: string | null;
   avatar_url: string;
+}
+
+interface GithubPrFileDto {
+  filename?: unknown;
+  previous_filename?: unknown;
+  status?: unknown;
+  additions?: unknown;
+  deletions?: unknown;
+  changes?: unknown;
+  patch?: unknown;
+  blob_url?: unknown;
+}
+
+const VALID_PR_FILE_STATUSES = new Set<PrFileStatus>([
+  'added',
+  'modified',
+  'removed',
+  'renamed',
+  'copied',
+  'changed',
+]);
+
+function normalizePrFileStatus(raw: unknown): PrFileStatus {
+  if (typeof raw === 'string' && VALID_PR_FILE_STATUSES.has(raw as PrFileStatus)) {
+    return raw as PrFileStatus;
+  }
+  return 'modified';
+}
+
+function sanitizeGithubBlobUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.trim().length === 0) return undefined;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.origin !== GITHUB_WEB_ORIGIN) {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ListPinCommentsResult {
@@ -338,5 +387,49 @@ export class GithubClient {
     await this.request(`${this.repoPath(pr)}/issues/comments/${commentId}`, {
       method: 'DELETE',
     });
+  }
+
+  async listPrFiles(pr: PrRef): Promise<{ files: PrChangedFile[]; truncated: boolean }> {
+    const firstUrl = `${this.repoPath(pr)}/pulls/${pr.prNumber}/files?per_page=100`;
+    let nextUrl: string | null = firstUrl;
+    let page = 0;
+    let truncated = false;
+    const files: PrChangedFile[] = [];
+
+    while (nextUrl && page < MAX_PR_FILE_PAGES) {
+      const response = await this.request(nextUrl, { method: 'GET' });
+      const pageItems = (await response.json()) as GithubPrFileDto[];
+      if (Array.isArray(pageItems)) {
+        for (const item of pageItems) {
+          if (typeof item.filename !== 'string' || item.filename.trim().length === 0) {
+            continue;
+          }
+          const blobUrl = sanitizeGithubBlobUrl(item.blob_url);
+          const mapped: PrChangedFile = {
+            filename: item.filename,
+            status: normalizePrFileStatus(item.status),
+            additions: typeof item.additions === 'number' ? item.additions : 0,
+            deletions: typeof item.deletions === 'number' ? item.deletions : 0,
+            changes: typeof item.changes === 'number' ? item.changes : 0,
+            ...(typeof item.previous_filename === 'string' && item.previous_filename.length > 0
+              ? { previousFilename: item.previous_filename }
+              : {}),
+            ...(typeof item.patch === 'string' ? { patch: item.patch } : {}),
+            ...(blobUrl !== undefined ? { blobUrl } : {}),
+          };
+          files.push(mapped);
+        }
+      }
+
+      page += 1;
+      const pageNextUrl = parseNextLink(response.headers.get('link'));
+      if (pageNextUrl && page >= MAX_PR_FILE_PAGES) {
+        truncated = true;
+        break;
+      }
+      nextUrl = pageNextUrl;
+    }
+
+    return { files, truncated };
   }
 }

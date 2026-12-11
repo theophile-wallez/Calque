@@ -110,6 +110,7 @@ const KEYBOARD_SHORTCUTS = [
   { key: 'S', label: 'Toggle Slow-Motion (Shift+S cycles 0.5× / 0.25× / 0.1×)' },
   { key: 'R', label: 'Record motion & frame drops' },
   { key: 'I', label: 'Toggle Design Inspector (Alt for distances)' },
+  { key: 'D', label: 'Toggle PR Impact / Diff Lens' },
   { key: 'B', label: 'Open PR Inbox drawer' },
   { key: 'H', label: 'Toggle pins visibility' },
   { key: 'Esc', label: 'Cancel active tool / close popover' },

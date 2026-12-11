@@ -13,6 +13,7 @@ Calque (`theophile-wallez/calque`) is a Chromium (MV3) extension that lets desig
 - **Sonner-Style Notifications & Subtle Sound Chimes:** Stacked interactive toasts + optional Web Audio chime whenever a collaborator posts a new pin, reply, or status update.
 - **Multi-Signal DOM Anchoring + IDE `file:line`:** Combines `data-testid`, stable `id`, CSS selector, XPath, `aria-label` + `role`, text snippet, React Fiber component hierarchy (`__reactFiber$`), and `_debugSource` clickable IDE links (`Cursor` / `VS Code` / `Zed`).
 - **Freeze Mode (`Alt+F`), Slow-Motion Time Dilation (`S`), Action Replay & Motion/Frame-Drop Profiler (`R`):** Freeze open dropdowns/hover states, slow down all host-page CSS transitions, `@keyframes`, WAAPI, and JS/`motion/react` spring animations (`0.5×`, `0.25×`, `0.1×`) while keeping Calque at `1×`, replay user clicks/navigation to reveal hidden UI, and capture real `rAF` frame deltas (`>25ms` jank) with a scrubbable `0.25×`–`1×` player.
+- **PR Impact / Diff Lens (`D`):** Fetches the PR's changed files and unified diff patches directly from GitHub (`GET /pulls/{pr}/files`) and highlights impacted elements on the live preview using 4 tiers (exact `_debugSource`/`data-calque-source`, attributes like `data-testid`/`aria-label`/CSS classes, batched React Fiber component names, and added JSX/i18n copy strings that work even on minified Next.js production builds!), alongside a clickable **Impacted Routes** panel, color-coded diff hunk popovers, **Pin this change** 1-click pinning, and a transparent list of unmapped/backend files.
 - **Design Inspector (`I`) + Figma `Alt` Distance Ruler:** Inspect typography, colors, spacing, CSS custom properties (`--*`), and hold `Alt` (optionally clicking an element to lock it) to show redline pixel distances to parents or siblings.
 - **Out-of-Scope → Linear Issue:** Turn any pin into a Linear issue in 1 click (via Linear GraphQL API when configured, or zero-config pre-filled `linear.app/new` URL).
 - **Closed-Loop Claude Code Skill (`/fix-pins`):** `skills/fix-pins/SKILL.md` + `scripts/calque-cli.ts` (`pnpm calque-cli`) read open pins directly from a PR via `gh`, apply fixes, and mark each pin `Fixed` with the new commit SHA.
@@ -61,6 +62,7 @@ Open `http://localhost:4173` — the playground includes:
 | `S` / `Shift+S` | Toggle Slow-Motion (`0.25×`) / cycle `0.5× · 0.25× · 0.1× · 1×` |
 | `R` | Start / stop Motion & Frame-Drop recording (up to 10 s) |
 | `I` | Toggle Design Inspector HUD |
+| `D` | Toggle PR Impact / Diff Lens (highlight changed UI & impacted routes) |
 | `B` | Open / close PR Inbox drawer |
 | `H` | Show / hide pin markers |
 | `Esc` | Cancel active mode / unfreeze / close popover |

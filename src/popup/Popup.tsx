@@ -532,8 +532,8 @@ export function Popup(): React.ReactElement {
 
         <div className="footer-hint">
           <span>
-            <span className="kbd">C</span> Pin · <span className="kbd">S</span> Slow-Mo ·{' '}
-            <span className="kbd">R</span> Motion
+            <span className="kbd">C</span> Pin · <span className="kbd">D</span> Impact ·{' '}
+            <span className="kbd">S</span> Slow-Mo · <span className="kbd">R</span> Motion
           </span>
           <span className="version-num">v{__PINPR_VERSION__}</span>
         </div>

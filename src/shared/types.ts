@@ -280,6 +280,62 @@ export interface ExtensionSettings {
   autoActivate: boolean;
 }
 
+export type PrFileStatus = 'added' | 'modified' | 'removed' | 'renamed' | 'copied' | 'changed';
+
+export interface PrChangedFile {
+  filename: string;
+  previousFilename?: string;
+  status: PrFileStatus;
+  additions: number;
+  deletions: number;
+  changes: number;
+  patch?: string;
+  blobUrl?: string;
+}
+
+export type ImpactSignalKind = 'source' | 'component' | 'attribute' | 'copy';
+
+export type ImpactAttributeType =
+  | 'testid'
+  | 'aria-label'
+  | 'placeholder'
+  | 'id'
+  | 'css-class'
+  | 'href';
+
+export interface ImpactSignal {
+  kind: ImpactSignalKind;
+  /** Matched value (file suffix, PascalCase component name, attribute value, or visible copy string). */
+  value: string;
+  /** Subtype when `kind === 'attribute'`. */
+  attrType?: ImpactAttributeType;
+  /** File path in the PR that produced this signal. */
+  filename: string;
+  /** Optional new-file line number from the diff hunk. */
+  lineNumber?: number;
+  /** Compact unified diff hunk preview (`+`/`-` lines) for tooltip inspection. */
+  hunkSnippet?: string;
+}
+
+export interface ImpactedRoute {
+  /** Normalized route path (e.g. `/prototype/groups` or `/groups/[id]`). */
+  route: string;
+  /** Changed filenames contributing to this route. */
+  files: string[];
+  /** True when the route contains dynamic segments like `[id]`. */
+  isDynamic?: boolean;
+}
+
+export interface PrImpactSummary {
+  pr: PrRef;
+  files: PrChangedFile[];
+  signals: ImpactSignal[];
+  routes: ImpactedRoute[];
+  fetchedAt: string;
+  /** True when the PR had more files than the pagination cap. */
+  truncated?: boolean;
+}
+
 export interface SyncState {
   pr: PrRef | null;
   pins: PinThread[];
@@ -299,6 +355,7 @@ export type RuntimeMessage =
   | { type: 'POLL_DEVICE_FLOW'; clientId: string; deviceCode: string }
   | { type: 'LIST_LINEAR_TEAMS'; apiKey: string }
   | { type: 'CREATE_LINEAR_ISSUE'; pr: PrRef; pin: PinThread; teamId?: string }
+  | { type: 'FETCH_PR_FILES'; pr: PrRef; force?: boolean }
   | { type: 'RESOLVE_PR_FOR_URL'; url: string }
   | { type: 'SET_MANUAL_PR'; origin: string; pr: PrRef | null }
   | { type: 'SYNC_NOW'; pr: PrRef; force?: boolean }

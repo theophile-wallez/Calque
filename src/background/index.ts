@@ -220,6 +220,11 @@ export async function handleRuntimeMessage(
       }
     }
 
+    case 'FETCH_PR_FILES': {
+      const impact = await syncEngine.getPrImpact(message.pr, message.force);
+      return { ok: true, impact };
+    }
+
     case 'RESOLVE_PR_FOR_URL': {
       const settings = await getSettings();
       const match = matchUrlToPr(message.url, settings.urlRules, settings.manualPrMap);

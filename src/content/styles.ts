@@ -793,6 +793,11 @@ export const PINPR_STYLES = /* css */ `
   box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.48), 0 2px 12px rgba(239, 68, 68, 0.22), inset 0 1px 0 rgba(254, 202, 202, 0.12);
 }
 
+.pinpr-tool-active-bg--emerald {
+  background: rgba(16, 185, 129, 0.2);
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.46), 0 2px 12px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(167, 243, 208, 0.14);
+}
+
 .pinpr-tool-btn--active {
   background: var(--pinpr-accent);
   color: #ffffff;
@@ -805,6 +810,12 @@ export const PINPR_STYLES = /* css */ `
   box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
 }
 
+.pinpr-tool-btn--emerald {
+  background: var(--pinpr-emerald-soft);
+  color: #6ee7b7;
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.4);
+}
+
 .pinpr-tool-btn--recording {
   background: var(--pinpr-red-soft);
   color: #fca5a5;
@@ -815,6 +826,7 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-tool-btn--has-pill.pinpr-tool-btn--active,
 .pinpr-tool-btn--has-pill.pinpr-tool-btn--sky,
 .pinpr-tool-btn--has-pill.pinpr-tool-btn--amber,
+.pinpr-tool-btn--has-pill.pinpr-tool-btn--emerald,
 .pinpr-tool-btn--has-pill.pinpr-tool-btn--recording {
   background: transparent;
   box-shadow: none;
@@ -839,6 +851,11 @@ export const PINPR_STYLES = /* css */ `
   .pinpr-tool-btn--amber:hover {
     background: rgba(245, 158, 11, 0.24);
     color: #fde68a;
+  }
+
+  .pinpr-tool-btn--emerald:hover {
+    background: rgba(16, 185, 129, 0.24);
+    color: #a7f3d0;
   }
 
   .pinpr-tool-btn--recording:hover {
@@ -868,6 +885,13 @@ export const PINPR_STYLES = /* css */ `
 
 .pinpr-tool-badge--violet {
   background: var(--pinpr-violet);
+}
+
+.pinpr-tool-badge--emerald {
+  background: var(--pinpr-emerald);
+  color: #052e23;
+  font-family: var(--pinpr-font-mono);
+  font-weight: 800;
 }
 
 .pinpr-tool-btn--active .pinpr-tool-badge {
@@ -2506,6 +2530,831 @@ export const PINPR_STYLES = /* css */ `
   }
 }
 
+/* ==================== PR Impact / Diff Lens ==================== */
+
+@keyframes pinpr-impact-shimmer {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.78;
+  }
+}
+
+.pinpr-impact-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483642;
+}
+
+.pinpr-impact-box {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  border-radius: 6px;
+  border: 1.5px dashed rgba(245, 158, 11, 0.78);
+  background: rgba(245, 158, 11, 0.08);
+  z-index: 1;
+  transition: border-color 150ms var(--pinpr-ease-out), background-color 150ms var(--pinpr-ease-out), box-shadow 150ms var(--pinpr-ease-out);
+}
+
+.pinpr-impact-box--added {
+  border-color: rgba(16, 185, 129, 0.82);
+  background: rgba(16, 185, 129, 0.09);
+}
+
+.pinpr-impact-box--modified {
+  border-color: rgba(245, 158, 11, 0.82);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.pinpr-impact-box--selected {
+  z-index: 4;
+  border-style: solid;
+}
+
+.pinpr-impact-box--added.pinpr-impact-box--selected {
+  border-color: var(--pinpr-emerald);
+  background: rgba(16, 185, 129, 0.16);
+  box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.28), 0 6px 20px -4px rgba(16, 185, 129, 0.32);
+}
+
+.pinpr-impact-box--modified.pinpr-impact-box--selected {
+  border-color: var(--pinpr-amber);
+  background: rgba(245, 158, 11, 0.15);
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28), 0 6px 20px -4px rgba(245, 158, 11, 0.3);
+}
+
+.pinpr-impact-pill {
+  position: absolute;
+  top: -23px;
+  left: -1.5px;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  background: rgba(13, 15, 21, 0.94);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  color: #fef3c7;
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  user-select: none;
+  transition: background-color 140ms var(--pinpr-ease-out), border-color 140ms var(--pinpr-ease-out), color 140ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
+}
+
+.pinpr-impact-pill:active {
+  transform: scale(0.97);
+}
+
+.pinpr-impact-pill--inside {
+  top: 4px;
+  left: 4px;
+}
+
+.pinpr-impact-pill--added {
+  border-color: rgba(16, 185, 129, 0.58);
+  color: #d1fae5;
+}
+
+.pinpr-impact-pill--modified {
+  border-color: rgba(245, 158, 11, 0.58);
+  color: #fef3c7;
+}
+
+.pinpr-impact-pill--added.pinpr-impact-pill--selected {
+  background: var(--pinpr-emerald);
+  border-color: var(--pinpr-emerald);
+  color: #03221a;
+}
+
+.pinpr-impact-pill--modified.pinpr-impact-pill--selected {
+  background: var(--pinpr-amber);
+  border-color: var(--pinpr-amber);
+  color: #1c1303;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-impact-pill--added:hover {
+    background: var(--pinpr-emerald);
+    border-color: var(--pinpr-emerald);
+    color: #03221a;
+  }
+
+  .pinpr-impact-pill--modified:hover {
+    background: var(--pinpr-amber);
+    border-color: var(--pinpr-amber);
+    color: #1c1303;
+  }
+}
+
+.pinpr-impact-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.pinpr-impact-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Top-Left Collapsible PR Impact Panel */
+
+.pinpr-impact-panel {
+  position: fixed;
+  top: 14px;
+  left: 14px;
+  width: 320px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - 110px);
+  pointer-events: auto;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--pinpr-bg);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+  box-shadow: var(--pinpr-shadow-card);
+  overflow: hidden;
+}
+
+.pinpr-impact-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--pinpr-border);
+  background: rgba(255, 255, 255, 0.02);
+  flex-shrink: 0;
+}
+
+.pinpr-impact-panel-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pinpr-impact-panel-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--pinpr-emerald-soft);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-panel-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  color: var(--pinpr-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinpr-impact-count-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--pinpr-border);
+  color: var(--pinpr-text-muted);
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-panel-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-panel-body {
+  padding: 10px 12px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pinpr-impact-skeleton-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pinpr-impact-skeleton {
+  height: 16px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.08);
+  animation: pinpr-impact-shimmer 1.3s ease-in-out infinite;
+}
+
+.pinpr-impact-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: var(--pinpr-red-soft);
+  border: 1px solid rgba(239, 68, 68, 0.38);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.42;
+}
+
+.pinpr-impact-error-content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.pinpr-impact-empty {
+  padding: 10px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px dashed var(--pinpr-border);
+  color: var(--pinpr-text-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
+.pinpr-impact-truncation-note {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #fde68a;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pinpr-impact-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pinpr-impact-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--pinpr-text-subtle);
+}
+
+.pinpr-impact-section-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pinpr-impact-section-count {
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pinpr-text-muted);
+}
+
+.pinpr-impact-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.pinpr-impact-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 25px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: var(--pinpr-surface);
+  border: 1px solid var(--pinpr-border);
+  box-shadow: var(--pinpr-inner-highlight);
+  color: var(--pinpr-text);
+  font-family: var(--pinpr-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  transition: background-color 140ms var(--pinpr-ease-out), border-color 140ms var(--pinpr-ease-out), color 140ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
+}
+
+.pinpr-impact-route-chip:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.pinpr-impact-route-chip--current {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.44);
+  color: #a7f3d0;
+  cursor: default;
+}
+
+.pinpr-impact-route-chip--dynamic {
+  opacity: 0.76;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-impact-route-chip:hover:not(:disabled):not(.pinpr-impact-route-chip--current) {
+    background: var(--pinpr-surface-elevated);
+    border-color: var(--pinpr-border-strong);
+    color: #ffffff;
+  }
+}
+
+.pinpr-impact-route-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinpr-impact-route-current-tag {
+  font-family: var(--pinpr-font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-route-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--pinpr-text-muted);
+  font-family: var(--pinpr-font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-route-chip--current .pinpr-impact-route-badge {
+  background: rgba(16, 185, 129, 0.24);
+  color: #d1fae5;
+}
+
+.pinpr-impact-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pinpr-impact-row {
+  width: 100%;
+  text-align: left;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: var(--pinpr-surface);
+  border: 1px solid var(--pinpr-border);
+  box-shadow: var(--pinpr-inner-highlight);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: background-color 140ms var(--pinpr-ease-out), border-color 140ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
+}
+
+.pinpr-impact-row:active {
+  transform: scale(0.99);
+}
+
+.pinpr-impact-row--active {
+  background: rgba(16, 185, 129, 0.11);
+  border-color: rgba(16, 185, 129, 0.5);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-impact-row:hover {
+    background: var(--pinpr-surface-elevated);
+    border-color: var(--pinpr-border-strong);
+  }
+
+  .pinpr-impact-row--active:hover {
+    background: rgba(16, 185, 129, 0.15);
+    border-color: rgba(16, 185, 129, 0.62);
+  }
+}
+
+.pinpr-impact-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pinpr-impact-row-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pinpr-impact-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-status-dot--added {
+  background: var(--pinpr-emerald);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.55);
+}
+
+.pinpr-impact-status-dot--modified {
+  background: var(--pinpr-amber);
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
+}
+
+.pinpr-impact-row-filename {
+  font-family: var(--pinpr-font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--pinpr-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinpr-impact-row-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pinpr-impact-row-token {
+  font-family: var(--pinpr-font-mono);
+  font-size: 10.5px;
+  color: var(--pinpr-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.pinpr-impact-kind-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.pinpr-impact-kind-chip--source {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.36);
+  color: #6ee7b7;
+}
+
+.pinpr-impact-kind-chip--attribute {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.36);
+  color: #7dd3fc;
+}
+
+.pinpr-impact-kind-chip--component {
+  background: rgba(167, 139, 250, 0.16);
+  border-color: rgba(167, 139, 250, 0.36);
+  color: #ddd6fe;
+}
+
+.pinpr-impact-kind-chip--copy {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.36);
+  color: #fcd34d;
+}
+
+.pinpr-impact-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--pinpr-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-stat-add {
+  color: #6ee7b7;
+}
+
+.pinpr-impact-stat-del {
+  color: #fca5a5;
+}
+
+.pinpr-impact-collapsible-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 4px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--pinpr-text-subtle);
+  transition: background-color 140ms var(--pinpr-ease-out), color 140ms var(--pinpr-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-impact-collapsible-btn:hover {
+    background: var(--pinpr-surface-hover);
+    color: var(--pinpr-text-muted);
+  }
+}
+
+.pinpr-impact-unmapped-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pinpr-impact-unmapped-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid var(--pinpr-border);
+}
+
+.pinpr-impact-unmapped-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pinpr-impact-file-icon--added {
+  color: var(--pinpr-emerald);
+  flex-shrink: 0;
+}
+
+.pinpr-impact-file-icon--modified {
+  color: var(--pinpr-amber);
+  flex-shrink: 0;
+}
+
+.pinpr-impact-unmapped-name {
+  font-family: var(--pinpr-font-mono);
+  font-size: 11px;
+  color: var(--pinpr-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinpr-impact-unmapped-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-unmapped-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--pinpr-text-subtle);
+  text-decoration: none;
+  transition: background-color 140ms var(--pinpr-ease-out), color 140ms var(--pinpr-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-impact-unmapped-link:hover {
+    background: var(--pinpr-surface-hover);
+    color: var(--pinpr-text);
+  }
+}
+
+/* Interactive Diff Hunk Popover Card */
+
+.pinpr-impact-diff-card {
+  position: fixed;
+  pointer-events: auto;
+  z-index: 8;
+  width: 364px;
+  max-width: calc(100vw - 24px);
+  border-radius: 13px;
+  background: var(--pinpr-bg);
+  backdrop-filter: blur(22px);
+  -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--pinpr-border-strong);
+  box-shadow: var(--pinpr-shadow-card);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pinpr-impact-diff-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pinpr-impact-diff-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.pinpr-impact-diff-filename {
+  font-family: var(--pinpr-font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pinpr-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinpr-impact-diff-line-num {
+  font-family: var(--pinpr-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--pinpr-text-subtle);
+  flex-shrink: 0;
+}
+
+.pinpr-impact-diff-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pinpr-impact-diff-path {
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  color: var(--pinpr-text-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: -4px;
+}
+
+.pinpr-impact-signal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.pinpr-impact-token-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 190px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--pinpr-surface-elevated);
+  border: 1px solid var(--pinpr-border);
+  color: #e2e8f0;
+  font-family: var(--pinpr-font-mono);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinpr-impact-conf-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--pinpr-border);
+  color: var(--pinpr-text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.pinpr-diff-pre {
+  margin: 0;
+  padding: 6px 0;
+  max-height: 210px;
+  overflow: auto;
+  border-radius: 8px;
+  background: #0a0b10;
+  border: 1px solid var(--pinpr-border);
+  font-family: var(--pinpr-font-mono);
+  font-size: 10.5px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  flex-direction: column;
+}
+
+.pinpr-diff-line {
+  display: block;
+  padding: 0 9px;
+  white-space: pre;
+  min-width: max-content;
+}
+
+.pinpr-diff-line--add {
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+}
+
+.pinpr-diff-line--del {
+  background: rgba(239, 68, 68, 0.16);
+  color: #fecaca;
+}
+
+.pinpr-diff-line--hunk {
+  background: rgba(56, 189, 248, 0.1);
+  color: #93c5fd;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.pinpr-diff-line--ctx {
+  color: var(--pinpr-text-muted);
+}
+
+.pinpr-impact-diff-empty {
+  padding: 10px;
+  border-radius: 8px;
+  background: #0a0b10;
+  border: 1px solid var(--pinpr-border);
+  color: var(--pinpr-text-subtle);
+  font-size: 11px;
+  text-align: center;
+}
+
+.pinpr-impact-diff-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.pinpr-impact-diff-link {
+  text-decoration: none;
+}
+
 /* ==================== Error Boundary Fallback ==================== */
 
 .pinpr-error-fallback {
@@ -2538,7 +3387,8 @@ export const PINPR_STYLES = /* css */ `
   .pinpr-pin-pulse,
   .pinpr-banner-dot,
   .pinpr-status-dot--syncing,
-  .pinpr-replay-box::after {
+  .pinpr-replay-box::after,
+  .pinpr-impact-skeleton {
     animation: none !important;
   }
 

@@ -1,3 +1,4 @@
+import { analyzePrFiles, buildDemoPrImpact } from '../shared/diff-analyzer';
 import { mergePinReply, type PinStatusFallbackPatch } from '../shared/protocol';
 import { getDemoPins, getSettings, saveDemoPins } from '../shared/storage';
 import type {
@@ -5,12 +6,14 @@ import type {
   PinReply,
   PinStatus,
   PinThread,
+  PrImpactSummary,
   PrRef,
   RuntimeMessage,
 } from '../shared/types';
 import { GithubClient, isPatchForbidden } from './github-client';
 
 const SESSION_CACHE_PREFIX = 'pinpr:cache:';
+const IMPACT_CACHE_TTL_MS = 60_000;
 
 export interface PrCacheEntry {
   etag?: string;
@@ -262,6 +265,7 @@ interface GenerationSnapshot {
 
 export class SyncEngine {
   private readonly cache = new Map<string, PrCacheEntry>();
+  private readonly impactCache = new Map<string, { summary: PrImpactSummary; expiresAt: number }>();
   private readonly mutationQueues = new Map<string, Promise<unknown>>();
   private readonly prGenerations = new Map<string, number>();
   private globalGeneration = 0;
@@ -334,10 +338,12 @@ export class SyncEngine {
     if (pr) {
       const key = prCacheKey(pr);
       this.cache.delete(key);
+      this.impactCache.delete(key);
       this.bumpGeneration(key);
       removeSessionCache(key);
     } else {
       this.cache.clear();
+      this.impactCache.clear();
       this.bumpGeneration();
       removeSessionCache();
     }
@@ -345,6 +351,32 @@ export class SyncEngine {
 
   getCached(pr: PrRef): PrCacheEntry | undefined {
     return this.cache.get(prCacheKey(pr));
+  }
+
+  async getPrImpact(pr: PrRef, force = false): Promise<PrImpactSummary> {
+    if (pr.isDemo) {
+      return buildDemoPrImpact(pr);
+    }
+
+    const key = prCacheKey(pr);
+    const cached = this.impactCache.get(key);
+    if (!force && cached && cached.expiresAt > Date.now()) {
+      return cached.summary;
+    }
+
+    const startGen = this.getGeneration(key);
+    const client = await this.getGithubClient();
+    const { files, truncated } = await client.listPrFiles(pr);
+    const summary = analyzePrFiles(pr, files, truncated);
+
+    if (!this.isStaleGeneration(key, startGen)) {
+      this.impactCache.set(key, {
+        summary,
+        expiresAt: Date.now() + IMPACT_CACHE_TTL_MS,
+      });
+    }
+
+    return summary;
   }
 
   private async getGithubClient(): Promise<GithubClient> {
