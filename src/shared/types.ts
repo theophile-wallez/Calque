@@ -485,9 +485,11 @@ export const DEFAULT_URL_RULES: UrlRule[] = [
   },
 ];
 
+export const DEFAULT_GITHUB_OAUTH_CLIENT_ID = 'Ov23lircxfpP3gvVGHwq';
+
 export const DEFAULT_SETTINGS: ExtensionSettings = {
   githubToken: '',
-  githubOAuthClientId: '',
+  githubOAuthClientId: DEFAULT_GITHUB_OAUTH_CLIENT_ID,
   ideScheme: 'cursor',
   soundNotifications: true,
   linearApiKey: '',

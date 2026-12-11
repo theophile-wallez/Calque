@@ -141,8 +141,8 @@ export async function getSettings(): Promise<ExtensionSettings> {
   const merged: ExtensionSettings = {
     githubToken: typeof stored.githubToken === 'string' ? stored.githubToken : DEFAULT_SETTINGS.githubToken,
     githubOAuthClientId:
-      typeof stored.githubOAuthClientId === 'string'
-        ? stored.githubOAuthClientId
+      typeof stored.githubOAuthClientId === 'string' && stored.githubOAuthClientId.trim().length > 0
+        ? stored.githubOAuthClientId.trim()
         : DEFAULT_SETTINGS.githubOAuthClientId,
     ideScheme:
       stored.ideScheme === 'cursor' || stored.ideScheme === 'vscode' || stored.ideScheme === 'zed'

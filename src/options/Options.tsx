@@ -36,7 +36,11 @@ import type {
   RuntimeMessage,
   UrlRule,
 } from '../shared/types';
-import { DEFAULT_SETTINGS, DEFAULT_URL_RULES } from '../shared/types';
+import {
+  DEFAULT_GITHUB_OAUTH_CLIENT_ID,
+  DEFAULT_SETTINGS,
+  DEFAULT_URL_RULES,
+} from '../shared/types';
 import { matchUrlToPr, testUrlRule } from '../shared/url-matcher';
 
 const EASE_OUT = [0.23, 1, 0.32, 1] as const;
@@ -149,7 +153,9 @@ export function Options(): React.ReactElement {
   const [verifying, setVerifying] = useState<boolean>(false);
 
   // Device Flow auth state
-  const [oauthClientIdInput, setOauthClientIdInput] = useState<string>('');
+  const [oauthClientIdInput, setOauthClientIdInput] = useState<string>(
+    DEFAULT_GITHUB_OAUTH_CLIENT_ID
+  );
   const [startingDeviceFlow, setStartingDeviceFlow] = useState<boolean>(false);
   const [deviceSession, setDeviceSession] = useState<ActiveDeviceSession | null>(null);
   const [pollIntervalSec, setPollIntervalSec] = useState<number>(5);
@@ -390,17 +396,13 @@ export function Options(): React.ReactElement {
     [flashSaved, stopDevicePolling]
   );
 
-  const handleStartDeviceFlow = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleStartDeviceFlow = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setAuthError(null);
     setAuthSuccess(null);
     stopDevicePolling();
 
-    const trimmedClientId = oauthClientIdInput.trim();
-    if (!trimmedClientId) {
-      setAuthError('Enter your GitHub OAuth App Client ID first.');
-      return;
-    }
+    const trimmedClientId = oauthClientIdInput.trim() || DEFAULT_GITHUB_OAUTH_CLIENT_ID;
 
     if (clientIdSaveTimerRef.current !== null) {
       window.clearTimeout(clientIdSaveTimerRef.current);
@@ -409,7 +411,7 @@ export function Options(): React.ReactElement {
 
     setStartingDeviceFlow(true);
     try {
-      await persistPartial({ githubOAuthClientId: trimmedClientId }, 'Client ID saved');
+      await persistPartial({ githubOAuthClientId: trimmedClientId });
       const res = await sendRuntimeMessage({
         type: 'START_DEVICE_FLOW',
         clientId: trimmedClientId,
@@ -437,6 +439,25 @@ export function Options(): React.ReactElement {
       setCopiedCode(false);
       pollCancelledRef.current = false;
       scheduleDevicePoll(session, interval);
+
+      // Auto-copy code and open GitHub's device page so signing in is a single paste.
+      try {
+        await navigator.clipboard.writeText(session.userCode);
+        setCopiedCode(true);
+        if (copiedCodeTimerRef.current !== null) {
+          window.clearTimeout(copiedCodeTimerRef.current);
+        }
+        copiedCodeTimerRef.current = window.setTimeout(() => {
+          copiedCodeTimerRef.current = null;
+          setCopiedCode(false);
+        }, 4000);
+      } catch {
+        // Clipboard permission unavailable; user can click Copy.
+      }
+
+      if (typeof chrome !== 'undefined' && chrome.tabs?.create) {
+        void chrome.tabs.create({ url: session.verificationUri, active: true });
+      }
     } finally {
       setStartingDeviceFlow(false);
     }
@@ -880,45 +901,36 @@ export function Options(): React.ReactElement {
                         exit={{ opacity: 0, y: -4 }}
                         transition={{ duration: 0.16, ease: EASE_OUT }}
                       >
-                        <form onSubmit={(e) => void handleStartDeviceFlow(e)}>
-                          <label htmlFor="github-oauth-client-id" className="field-label">
-                            GitHub OAuth App Client ID
-                          </label>
-                          <div className="input-group">
-                            <div className="input-wrap">
-                              <input
-                                id="github-oauth-client-id"
-                                type="text"
-                                className="text-input mono"
-                                placeholder="Ov23li..."
-                                value={oauthClientIdInput}
-                                onChange={(e) => handleOAuthClientIdChange(e.target.value)}
-                                autoComplete="off"
-                              />
+                        <div className="device-signin-row">
+                          <div className="settings-row-info">
+                            <div className="settings-row-title">Sign in with GitHub</div>
+                            <div className="settings-row-desc">
+                              Copies an 8-character code and opens{' '}
+                              <span className="inline-code">github.com/login/device</span> — just
+                              paste and authorize.
                             </div>
-                            <button
-                              type="submit"
-                              className="btn btn-primary"
-                              disabled={
-                                startingDeviceFlow ||
-                                !oauthClientIdInput.trim() ||
-                                Boolean(deviceSession)
-                              }
-                            >
-                              {startingDeviceFlow ? (
-                                <>
-                                  <RefreshCw size={13} className="spin" />
-                                  <span>Starting...</span>
-                                </>
-                              ) : (
-                                <>
-                                  <LogIn size={13} />
-                                  <span>Sign in with GitHub</span>
-                                </>
-                              )}
-                            </button>
                           </div>
-                        </form>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            disabled={startingDeviceFlow || Boolean(deviceSession)}
+                            onClick={() => void handleStartDeviceFlow()}
+                          >
+                            {startingDeviceFlow ? (
+                              <>
+                                <RefreshCw size={13} className="spin" />
+                                <span>Starting...</span>
+                              </>
+                            ) : (
+                              <>
+                                <LogIn size={13} />
+                                <span>
+                                  {settings.githubUser ? 'Re-authenticate' : 'Sign in with GitHub'}
+                                </span>
+                              </>
+                            )}
+                          </button>
+                        </div>
 
                         <AnimatePresence initial={false}>
                           {deviceSession && (
@@ -1015,21 +1027,41 @@ export function Options(): React.ReactElement {
                         <details className="collapsible-note">
                           <summary>
                             <HelpCircle size={13} />
-                            <span>One-time setup (20s) — how to get a free Client ID</span>
+                            <span>Advanced — use a custom GitHub OAuth Client ID</span>
                           </summary>
-                          <p>
-                            Create a free GitHub OAuth App at{' '}
-                            <a
-                              href="https://github.com/settings/developers"
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              github.com/settings/developers
-                            </a>
-                            , check <strong>Enable Device Flow</strong>, and paste the Client ID
-                            here — no Client Secret needed. Designers on your team can all reuse the
-                            same Client ID.
-                          </p>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                            <p>
+                              Calque ships with its built-in OAuth Client ID. Override it below if
+                              your organization hosts its own GitHub OAuth App with{' '}
+                              <strong>Enable Device Flow</strong> checked.
+                            </p>
+                            <div className="input-group">
+                              <div className="input-wrap">
+                                <input
+                                  id="github-oauth-client-id"
+                                  type="text"
+                                  className="text-input mono"
+                                  placeholder={DEFAULT_GITHUB_OAUTH_CLIENT_ID}
+                                  value={oauthClientIdInput}
+                                  onChange={(e) => handleOAuthClientIdChange(e.target.value)}
+                                  autoComplete="off"
+                                  aria-label="Custom GitHub OAuth App Client ID"
+                                />
+                              </div>
+                              {oauthClientIdInput.trim() !== DEFAULT_GITHUB_OAUTH_CLIENT_ID && (
+                                <button
+                                  type="button"
+                                  className="btn btn-secondary btn-sm"
+                                  onClick={() => {
+                                    handleOAuthClientIdChange(DEFAULT_GITHUB_OAUTH_CLIENT_ID);
+                                  }}
+                                >
+                                  <RotateCcw size={12} />
+                                  <span>Reset default</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
                         </details>
                       </motion.div>
                     ) : (
