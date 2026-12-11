@@ -384,8 +384,8 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   useLayoutEffect(() => {
     const el = cardRef.current;
     const clampToViewport = () => {
-      const width = el?.offsetWidth || 392;
-      const height = el?.offsetHeight || 360;
+      const width = el?.offsetWidth || 432;
+      const height = el?.offsetHeight || 390;
       const next = computePopoverCoords(props.position, width, height);
       setCoords((prev) =>
         prev.left === next.left &&

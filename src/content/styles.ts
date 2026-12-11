@@ -771,8 +771,8 @@ export const PINPR_STYLES = /* css */ `
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 5px 6px;
+  gap: 4px;
+  padding: 6px 8px;
   border-radius: 9999px;
   background: var(--pinpr-bg);
   backdrop-filter: blur(20px);
@@ -813,10 +813,10 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 32px;
-  min-width: 32px;
-  padding: 0 9px;
+  gap: 6px;
+  height: 34px;
+  min-width: 34px;
+  padding: 0 10px;
   border-radius: 10px;
   color: var(--pinpr-text-muted);
   font-size: 12px;
@@ -1064,7 +1064,7 @@ export const PINPR_STYLES = /* css */ `
   align-items: center;
   gap: 6px;
   height: 30px;
-  padding: 0 10px;
+  padding: 0 11px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--pinpr-border);
@@ -1072,6 +1072,8 @@ export const PINPR_STYLES = /* css */ `
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
   color: var(--pinpr-text);
   transition: background-color 150ms var(--pinpr-ease-out), border-color 150ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
 }
@@ -1118,16 +1120,18 @@ export const PINPR_STYLES = /* css */ `
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
   border-radius: 999px;
   background: var(--pinpr-purple-soft);
   border: 1px solid rgba(167, 139, 250, 0.32);
   box-shadow: var(--pinpr-inner-highlight);
   color: #ddd6fe;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 150ms var(--pinpr-ease-out), border-color 150ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
 }
 
@@ -1150,7 +1154,7 @@ export const PINPR_STYLES = /* css */ `
   position: fixed;
   pointer-events: auto;
   z-index: 2147483644;
-  width: 392px;
+  width: 432px;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 96px);
   display: flex;
@@ -1168,8 +1172,8 @@ export const PINPR_STYLES = /* css */ `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 11px 14px;
+  gap: 10px;
+  padding: 14px 18px;
   border-bottom: 1px solid var(--pinpr-border);
   background: rgba(255, 255, 255, 0.02);
 }
@@ -1177,14 +1181,14 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-popover-header-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 9px;
   min-width: 0;
 }
 
 .pinpr-popover-header-right {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -1192,9 +1196,9 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
   color: var(--pinpr-text-muted);
   transition: background-color 140ms var(--pinpr-ease-out), color 140ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
 }
@@ -1216,26 +1220,26 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .pinpr-popover-body {
-  padding: 12px 14px;
+  padding: 16px 18px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 11px;
+  gap: 14px;
 }
 
 .pinpr-meta-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pinpr-el-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  padding: 5px 10px;
+  border-radius: 7px;
   background: var(--pinpr-surface-elevated);
   border: 1px solid var(--pinpr-border);
   box-shadow: var(--pinpr-inner-highlight);
@@ -1258,8 +1262,8 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 7px;
-  border-radius: 6px;
+  padding: 5px 9px;
+  border-radius: 7px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--pinpr-border);
   font-family: var(--pinpr-font-mono);
@@ -1271,11 +1275,12 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-pill {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 4px 10px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   text-transform: capitalize;
   border: 1px solid transparent;
@@ -1304,9 +1309,9 @@ export const PINPR_STYLES = /* css */ `
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 7px;
-  border-radius: 6px;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 7px;
   background: rgba(56, 189, 248, 0.12);
   border: 1px solid rgba(56, 189, 248, 0.3);
   color: #7dd3fc;
@@ -1397,16 +1402,16 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-category-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 6px;
 }
 
 .pinpr-cat-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 8.5px;
+  gap: 5px;
+  padding: 6px 10.5px;
   border-radius: 999px;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 500;
   line-height: 1.25;
   color: var(--pinpr-text-muted);
@@ -1430,15 +1435,15 @@ export const PINPR_STYLES = /* css */ `
 
 .pinpr-textarea {
   width: 100%;
-  min-height: 82px;
+  min-height: 92px;
   resize: vertical;
-  padding: 10px 11px;
-  border-radius: 9px;
+  padding: 12px 14px;
+  border-radius: 10px;
   background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   color: var(--pinpr-text);
   font-size: 13px;
-  line-height: 1.48;
+  line-height: 1.5;
   outline: none;
   transition: border-color 150ms var(--pinpr-ease-out), box-shadow 150ms var(--pinpr-ease-out);
 }
@@ -1454,9 +1459,9 @@ export const PINPR_STYLES = /* css */ `
 
 .pinpr-input {
   width: 100%;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
   background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   color: var(--pinpr-text);
@@ -1475,14 +1480,14 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .pinpr-section-card {
-  border-radius: 9px;
+  border-radius: 10px;
   background: var(--pinpr-surface);
   border: 1px solid var(--pinpr-border);
   box-shadow: var(--pinpr-inner-highlight);
-  padding: 9px 10px;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pinpr-section-row {
@@ -1642,46 +1647,46 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .pinpr-reply-item {
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: 10px 13px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--pinpr-border);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .pinpr-popover-footer {
-  padding: 10px 14px;
+  padding: 13px 18px;
   border-top: 1px solid var(--pinpr-border);
   background: rgba(255, 255, 255, 0.02);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pinpr-footer-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .pinpr-footer-group {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pinpr-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 8px;
-  font-size: 12px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
   font-weight: 600;
   transition: background-color 140ms var(--pinpr-ease-out), border-color 140ms var(--pinpr-ease-out), color 140ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
   white-space: nowrap;
@@ -1967,8 +1972,8 @@ export const PINPR_STYLES = /* css */ `
   position: fixed;
   pointer-events: none;
   z-index: 2147483644;
-  width: 300px;
-  padding: 10px 12px;
+  width: 316px;
+  padding: 14px 16px;
   border-radius: 12px;
   background: var(--pinpr-bg);
   backdrop-filter: blur(20px);
@@ -2151,7 +2156,7 @@ export const PINPR_STYLES = /* css */ `
   top: 12px;
   right: 12px;
   bottom: 12px;
-  width: 360px;
+  width: 392px;
   max-width: calc(100vw - 24px);
   pointer-events: auto;
   z-index: 2147483645;
@@ -2167,11 +2172,11 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .pinpr-drawer-header {
-  padding: 12px 14px;
+  padding: 16px 18px;
   border-bottom: 1px solid var(--pinpr-border);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .pinpr-drawer-top {
@@ -2201,9 +2206,9 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-drawer-tabs {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 3px;
-  padding: 3px;
-  border-radius: 9px;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
   background: var(--pinpr-surface);
   border: 1px solid var(--pinpr-border);
 }
@@ -2211,10 +2216,10 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-drawer-tab {
   position: relative;
   isolation: isolate;
-  height: 26px;
-  padding: 0 4px;
-  border-radius: 6px;
-  font-size: 10.5px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--pinpr-text-muted);
@@ -2272,16 +2277,16 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-drawer-list {
   flex: 1;
   overflow-y: auto;
-  padding: 10px 12px 14px;
+  padding: 14px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .pinpr-drawer-group {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
 }
 
 .pinpr-drawer-group-title {
@@ -2301,14 +2306,14 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-inbox-item {
   width: 100%;
   text-align: left;
-  padding: 9px 10px;
-  border-radius: 9px;
+  padding: 12px 14px;
+  border-radius: 10px;
   background: var(--pinpr-surface);
   border: 1px solid var(--pinpr-border);
   box-shadow: var(--pinpr-inner-highlight);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   transition: background-color 150ms var(--pinpr-ease-out), border-color 150ms var(--pinpr-ease-out);
 }
 
@@ -3465,8 +3470,8 @@ export const PINPR_STYLES = /* css */ `
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 7px;
+  gap: 6px;
+  padding: 6px 10px;
   border-radius: 9999px;
   background: var(--bg-surface);
   backdrop-filter: blur(20px);
@@ -3480,21 +3485,21 @@ export const PINPR_STYLES = /* css */ `
 .calque-draw-group {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
 }
 
 .calque-draw-swatches {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 0 3px;
+  gap: 7px;
+  padding: 0 4px;
 }
 
 .calque-draw-sep {
   width: 1px;
-  height: 16px;
+  height: 18px;
   background: var(--border-subtle);
-  margin: 0 3px;
+  margin: 0 4px;
   flex-shrink: 0;
 }
 
@@ -3503,8 +3508,8 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
   color: var(--text-secondary);
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
@@ -3596,9 +3601,9 @@ export const PINPR_STYLES = /* css */ `
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 7px 9px;
-  border-radius: 9px;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
 }
@@ -3633,41 +3638,41 @@ export const PINPR_STYLES = /* css */ `
 .calque-pending-badge {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
+  gap: 5px;
+  padding: 4px 10px;
   border-radius: 999px;
   background: rgba(245, 158, 11, 0.16);
   border: 1px dashed rgba(245, 158, 11, 0.55);
   color: #fcd34d;
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 .calque-pending-badge--sm {
-  padding: 1px 6px;
-  font-size: 10px;
+  padding: 2px 8px;
+  font-size: 10.5px;
 }
 
 .calque-popover-actions-split {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
 }
 
 .calque-btn-ghost-send {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
@@ -3689,12 +3694,12 @@ export const PINPR_STYLES = /* css */ `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 6px 9px;
-  border-radius: 8px;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
   background: rgba(245, 158, 11, 0.08);
   border: 1px solid rgba(245, 158, 11, 0.22);
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
@@ -3725,9 +3730,9 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 9px;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
   border-radius: 999px;
   background: rgba(245, 158, 11, 0.16);
   border: 1px solid rgba(245, 158, 11, 0.42);
@@ -3793,9 +3798,9 @@ export const PINPR_STYLES = /* css */ `
 
 .calque-review-sheet {
   pointer-events: auto;
-  width: 360px;
+  width: 392px;
   max-width: calc(100vw - 24px);
-  border-radius: 12px;
+  border-radius: 13px;
   background: #111111;
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: var(--pinpr-shadow-card);
@@ -3809,8 +3814,8 @@ export const PINPR_STYLES = /* css */ `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 13px 16px;
   border-bottom: 1px solid var(--border-subtle);
   background: rgba(255, 255, 255, 0.02);
 }
@@ -3845,12 +3850,12 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .calque-review-list {
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .calque-review-item {
@@ -3858,9 +3863,9 @@ export const PINPR_STYLES = /* css */ `
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 8px;
-  border-radius: 8px;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.025);
   border: 1px solid transparent;
   cursor: pointer;
@@ -4001,22 +4006,22 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .calque-review-summary-wrap {
-  padding: 6px 10px 8px;
+  padding: 10px 14px;
   border-top: 1px solid var(--border-subtle);
 }
 
 .calque-review-textarea {
   width: 100%;
-  min-height: 48px;
-  max-height: 108px;
+  min-height: 58px;
+  max-height: 120px;
   resize: vertical;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
   color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.42;
+  font-size: 12.5px;
+  line-height: 1.45;
   outline: none;
   user-select: text;
   transition: border-color 150ms var(--ease-out), box-shadow 150ms var(--ease-out);
@@ -4035,8 +4040,8 @@ export const PINPR_STYLES = /* css */ `
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px 10px;
+  gap: 10px;
+  padding: 12px 14px;
   border-top: 1px solid var(--border-subtle);
   background: rgba(255, 255, 255, 0.015);
 }
@@ -4045,12 +4050,12 @@ export const PINPR_STYLES = /* css */ `
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 9px;
-  border-radius: 7px;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
 }
@@ -4082,12 +4087,12 @@ export const PINPR_STYLES = /* css */ `
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
   background: #f5f5f5;
   color: #0a0a0a;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
