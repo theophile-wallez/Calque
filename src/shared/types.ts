@@ -42,6 +42,39 @@ export interface AnchorRegion {
   height: number;
 }
 
+export type DrawShapeKind = 'rect' | 'ellipse' | 'arrow' | 'line' | 'freehand';
+
+export const DRAW_COLORS = [
+  { id: 'coral', label: 'Coral', hex: '#FA520F' },
+  { id: 'red', label: 'Red', hex: '#EF4444' },
+  { id: 'amber', label: 'Amber', hex: '#F59E0B' },
+  { id: 'emerald', label: 'Emerald', hex: '#10B981' },
+  { id: 'sky', label: 'Sky', hex: '#38BDF8' },
+  { id: 'violet', label: 'Violet', hex: '#A855F7' },
+  { id: 'white', label: 'White', hex: '#FFFFFF' },
+] as const;
+
+export interface NormalizedPoint {
+  /** Normalized X relative to the anchored element's bounding rect (0..1; may extend outside). */
+  x: number;
+  /** Normalized Y relative to the anchored element's bounding rect (0..1; may extend outside). */
+  y: number;
+}
+
+export interface AnchorDrawing {
+  shape: DrawShapeKind;
+  /** Validated 6-digit hex stroke color (e.g. `#FA520F`). */
+  color: string;
+  /** Stroke width in px (default 2.5, clamped 1..8). */
+  strokeWidth?: number;
+  /** Start point for rect, ellipse, arrow, line (and bounding anchor for freehand). */
+  start: NormalizedPoint;
+  /** End point for rect, ellipse, arrow, line. */
+  end: NormalizedPoint;
+  /** Simplified normalized polyline points for `freehand` (max 80 points). */
+  points?: NormalizedPoint[];
+}
+
 export interface ElementAnchor {
   /** Normalized pathname + search (excluding preview origin). */
   route: string;
@@ -72,6 +105,8 @@ export interface ElementAnchor {
   };
   /** Optional area selection rectangle for region pins (relative 0..1 to anchored element). */
   region?: AnchorRegion;
+  /** Optional vector drawing annotation (rect, ellipse, arrow, line, freehand) anchored to this element. */
+  drawing?: AnchorDrawing;
   /** Fallback document coordinates when element is completely detached. */
   pageFallback?: {
     x: number;
@@ -369,6 +404,14 @@ export type RuntimeMessage =
       status: PinStatus;
       actor: string;
       commitSha?: string;
+    }
+  | {
+      type: 'UPDATE_PIN_DRAWING';
+      pr: PrRef;
+      pinId: string;
+      githubCommentId?: number;
+      drawing: AnchorDrawing;
+      actor: string;
     }
   | { type: 'DELETE_PIN'; pr: PrRef; pinId: string; githubCommentId?: number }
   | { type: 'BROADCAST_PINS_UPDATED'; pr: PrRef; pins: PinThread[]; lastSyncedAt: string }

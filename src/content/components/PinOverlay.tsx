@@ -9,7 +9,7 @@ import {
   Square,
 } from 'lucide-react';
 import type { PinThread } from '../../shared/types';
-import type { ResolvedAnchor } from '../anchor';
+import type { ProjectedDrawing, ResolvedAnchor } from '../anchor';
 import type { SlowMoRate } from '../main-world';
 import type { OverlayMode } from './Toolbar';
 
@@ -38,6 +38,8 @@ export interface PinOverlayProps {
   hoveredPinId?: string | null;
   hoveredTarget: HoveredTarget | null;
   dragSelectionRect?: HighlightRect | null;
+  liveDrawing?: ProjectedDrawing | null;
+  draftDrawing?: ProjectedDrawing | null;
   mode: OverlayMode;
   frozen: boolean;
   timeScale?: SlowMoRate;
@@ -119,6 +121,369 @@ RecordingTimer.displayName = 'RecordingTimer';
 
 const SLOW_RATES: SlowMoRate[] = [0.5, 0.25, 0.1];
 
+interface RenderSvgShapeOptions {
+  key: string;
+  selected?: boolean;
+  dim?: boolean;
+  interactive?: boolean;
+  title?: string;
+  onClick?: (e: React.MouseEvent) => void;
+  onMouseEnter?: () => void;
+  onMouseLeave?: () => void;
+}
+
+function buildSmoothFreehandPath(
+  points: Array<{ x: number; y: number }> | undefined,
+  start: { x: number; y: number },
+  end: { x: number; y: number }
+): string {
+  if (!points || points.length === 0) {
+    return `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+  }
+  const first = points[0]!;
+  if (points.length === 1) {
+    return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)} L ${(first.x + 0.5).toFixed(1)} ${(first.y + 0.5).toFixed(1)}`;
+  }
+  if (points.length === 2) {
+    const second = points[1]!;
+    return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)} L ${second.x.toFixed(1)} ${second.y.toFixed(1)}`;
+  }
+  let d = `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const p = points[i]!;
+    const next = points[i + 1]!;
+    const midX = (p.x + next.x) / 2;
+    const midY = (p.y + next.y) / 2;
+    d += ` Q ${p.x.toFixed(1)} ${p.y.toFixed(1)} ${midX.toFixed(1)} ${midY.toFixed(1)}`;
+  }
+  const last = points[points.length - 1]!;
+  d += ` L ${last.x.toFixed(1)} ${last.y.toFixed(1)}`;
+  return d;
+}
+
+function isDrawingInViewport(geom: ProjectedDrawing): boolean {
+  const pad = 80;
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1440;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 900;
+
+  let minX = Math.min(geom.start.x, geom.end.x);
+  let maxX = Math.max(geom.start.x, geom.end.x);
+  let minY = Math.min(geom.start.y, geom.end.y);
+  let maxY = Math.max(geom.start.y, geom.end.y);
+
+  if (geom.points && geom.points.length > 0) {
+    for (const pt of geom.points) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+  }
+
+  return maxX >= -pad && maxY >= -pad && minX <= vw + pad && minY <= vh + pad;
+}
+
+function renderSvgShape(
+  geom: ProjectedDrawing,
+  opts: RenderSvgShapeOptions
+): React.ReactNode {
+  const sw = Math.max(1, Math.min(8, Number.isFinite(geom.strokeWidth) ? geom.strokeWidth : 2.5));
+  const mainSw = opts.selected ? sw + 0.75 : sw;
+  const haloSw = mainSw + 2;
+  const haloColor = 'rgba(0, 0, 0, 0.45)';
+  const hitSw = Math.max(14, sw + 12);
+  const fillOpacity = opts.selected ? 0.16 : 0.1;
+  const groupOpacity = opts.dim ? 0.62 : 1;
+
+  const hitHandlers = opts.interactive
+    ? {
+        className: 'calque-drawing-hit',
+        onPointerDown: (e: React.PointerEvent) => e.stopPropagation(),
+        onClick: (e: React.MouseEvent) => {
+          e.stopPropagation();
+          opts.onClick?.(e);
+        },
+        onMouseEnter: opts.onMouseEnter,
+        onMouseLeave: opts.onMouseLeave,
+      }
+    : undefined;
+
+  if (geom.shape === 'rect') {
+    const x = Math.min(geom.start.x, geom.end.x);
+    const y = Math.min(geom.start.y, geom.end.y);
+    const w = Math.max(1, Math.abs(geom.end.x - geom.start.x));
+    const h = Math.max(1, Math.abs(geom.end.y - geom.start.y));
+    const rx = Math.min(4, w / 4, h / 4);
+
+    return (
+      <g key={opts.key} className="calque-drawing-group" opacity={groupOpacity}>
+        {opts.title && <title>{opts.title}</title>}
+        <rect
+          x={x}
+          y={y}
+          width={w}
+          height={h}
+          rx={rx}
+          fill={geom.color}
+          fillOpacity={fillOpacity}
+          stroke="none"
+        />
+        <rect
+          x={x}
+          y={y}
+          width={w}
+          height={h}
+          rx={rx}
+          fill="none"
+          stroke={haloColor}
+          strokeWidth={haloSw}
+          strokeLinejoin="round"
+        />
+        <rect
+          x={x}
+          y={y}
+          width={w}
+          height={h}
+          rx={rx}
+          fill="none"
+          stroke={geom.color}
+          strokeWidth={mainSw}
+          strokeLinejoin="round"
+        />
+        {hitHandlers && (
+          <rect
+            x={x}
+            y={y}
+            width={w}
+            height={h}
+            rx={rx}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={hitSw}
+            {...hitHandlers}
+          />
+        )}
+      </g>
+    );
+  }
+
+  if (geom.shape === 'ellipse') {
+    const cx = (geom.start.x + geom.end.x) / 2;
+    const cy = (geom.start.y + geom.end.y) / 2;
+    const rx = Math.max(1, Math.abs(geom.end.x - geom.start.x) / 2);
+    const ry = Math.max(1, Math.abs(geom.end.y - geom.start.y) / 2);
+
+    return (
+      <g key={opts.key} className="calque-drawing-group" opacity={groupOpacity}>
+        {opts.title && <title>{opts.title}</title>}
+        <ellipse
+          cx={cx}
+          cy={cy}
+          rx={rx}
+          ry={ry}
+          fill={geom.color}
+          fillOpacity={fillOpacity}
+          stroke="none"
+        />
+        <ellipse
+          cx={cx}
+          cy={cy}
+          rx={rx}
+          ry={ry}
+          fill="none"
+          stroke={haloColor}
+          strokeWidth={haloSw}
+        />
+        <ellipse
+          cx={cx}
+          cy={cy}
+          rx={rx}
+          ry={ry}
+          fill="none"
+          stroke={geom.color}
+          strokeWidth={mainSw}
+        />
+        {hitHandlers && (
+          <ellipse
+            cx={cx}
+            cy={cy}
+            rx={rx}
+            ry={ry}
+            fill="none"
+            stroke="transparent"
+            strokeWidth={hitSw}
+            {...hitHandlers}
+          />
+        )}
+      </g>
+    );
+  }
+
+  if (geom.shape === 'line') {
+    return (
+      <g key={opts.key} className="calque-drawing-group" opacity={groupOpacity}>
+        {opts.title && <title>{opts.title}</title>}
+        <line
+          x1={geom.start.x}
+          y1={geom.start.y}
+          x2={geom.end.x}
+          y2={geom.end.y}
+          stroke={haloColor}
+          strokeWidth={haloSw}
+          strokeLinecap="round"
+        />
+        <line
+          x1={geom.start.x}
+          y1={geom.start.y}
+          x2={geom.end.x}
+          y2={geom.end.y}
+          stroke={geom.color}
+          strokeWidth={mainSw}
+          strokeLinecap="round"
+        />
+        {hitHandlers && (
+          <line
+            x1={geom.start.x}
+            y1={geom.start.y}
+            x2={geom.end.x}
+            y2={geom.end.y}
+            stroke="transparent"
+            strokeWidth={hitSw}
+            strokeLinecap="round"
+            {...hitHandlers}
+          />
+        )}
+      </g>
+    );
+  }
+
+  if (geom.shape === 'arrow') {
+    const dx = geom.end.x - geom.start.x;
+    const dy = geom.end.y - geom.start.y;
+    const len = Math.hypot(dx, dy);
+    const angle = Math.atan2(dy, dx);
+    const headLen = Math.min(Math.max(12, mainSw * 4.5), Math.max(9, len * 0.7));
+    const spread = Math.PI / 6.5;
+
+    const tipX = geom.end.x;
+    const tipY = geom.end.y;
+    const leftX = tipX - headLen * Math.cos(angle - spread);
+    const leftY = tipY - headLen * Math.sin(angle - spread);
+    const rightX = tipX - headLen * Math.cos(angle + spread);
+    const rightY = tipY - headLen * Math.sin(angle + spread);
+    const notchX = tipX - headLen * 0.74 * Math.cos(angle);
+    const notchY = tipY - headLen * 0.74 * Math.sin(angle);
+
+    const shaftShorten = len > headLen * 0.65 ? headLen * 0.65 : len * 0.35;
+    const shaftEndX = tipX - shaftShorten * Math.cos(angle);
+    const shaftEndY = tipY - shaftShorten * Math.sin(angle);
+
+    const polyPoints = `${tipX.toFixed(1)},${tipY.toFixed(1)} ${leftX.toFixed(1)},${leftY.toFixed(1)} ${notchX.toFixed(1)},${notchY.toFixed(1)} ${rightX.toFixed(1)},${rightY.toFixed(1)}`;
+
+    return (
+      <g key={opts.key} className="calque-drawing-group" opacity={groupOpacity}>
+        {opts.title && <title>{opts.title}</title>}
+        {len > 2 && (
+          <line
+            x1={geom.start.x}
+            y1={geom.start.y}
+            x2={shaftEndX}
+            y2={shaftEndY}
+            stroke={haloColor}
+            strokeWidth={haloSw}
+            strokeLinecap="round"
+          />
+        )}
+        <polygon
+          points={polyPoints}
+          fill={haloColor}
+          stroke={haloColor}
+          strokeWidth={2}
+          strokeLinejoin="round"
+        />
+        {len > 2 && (
+          <line
+            x1={geom.start.x}
+            y1={geom.start.y}
+            x2={shaftEndX}
+            y2={shaftEndY}
+            stroke={geom.color}
+            strokeWidth={mainSw}
+            strokeLinecap="round"
+          />
+        )}
+        <polygon
+          points={polyPoints}
+          fill={geom.color}
+          stroke={geom.color}
+          strokeWidth={0.75}
+          strokeLinejoin="round"
+        />
+        {hitHandlers && (
+          <>
+            <line
+              x1={geom.start.x}
+              y1={geom.start.y}
+              x2={tipX}
+              y2={tipY}
+              stroke="transparent"
+              strokeWidth={hitSw}
+              strokeLinecap="round"
+              {...hitHandlers}
+            />
+            <polygon
+              points={polyPoints}
+              fill="transparent"
+              stroke="transparent"
+              strokeWidth={8}
+              className="calque-drawing-hit--fill"
+              onPointerDown={hitHandlers.onPointerDown}
+              onClick={hitHandlers.onClick}
+              onMouseEnter={hitHandlers.onMouseEnter}
+              onMouseLeave={hitHandlers.onMouseLeave}
+            />
+          </>
+        )}
+      </g>
+    );
+  }
+
+  // Freehand smooth quadratic Bezier path
+  const pathD = buildSmoothFreehandPath(geom.points, geom.start, geom.end);
+  return (
+    <g key={opts.key} className="calque-drawing-group" opacity={groupOpacity}>
+      {opts.title && <title>{opts.title}</title>}
+      <path
+        d={pathD}
+        fill="none"
+        stroke={haloColor}
+        strokeWidth={haloSw}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path
+        d={pathD}
+        fill="none"
+        stroke={geom.color}
+        strokeWidth={mainSw}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {hitHandlers && (
+        <path
+          d={pathD}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={hitSw}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          {...hitHandlers}
+        />
+      )}
+    </g>
+  );
+}
+
 export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
   pins,
   pinsVisible,
@@ -126,6 +491,8 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
   hoveredPinId = null,
   hoveredTarget,
   dragSelectionRect = null,
+  liveDrawing = null,
+  draftDrawing = null,
   mode,
   frozen,
   timeScale = 1,
@@ -137,6 +504,13 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
   onStopRecording,
   onSetTimeScale,
 }) => {
+  const hasVisibleDrawings =
+    Boolean(liveDrawing || draftDrawing) ||
+    (pinsVisible &&
+      pins.some(
+        ({ resolved }) =>
+          resolved.status !== 'detached' && Boolean(resolved.drawingGeometry)
+      ));
 
   return (
     <div className="pinpr-overlay-layer">
@@ -326,6 +700,48 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
         />
       )}
 
+      {/* Vector Drawing Annotations SVG Layer (resolved pins, active draft & live drag preview) */}
+      {hasVisibleDrawings && (
+        <svg
+          className="calque-drawings-svg"
+          width="100%"
+          height="100%"
+          aria-hidden="true"
+        >
+          {pinsVisible &&
+            pins.map(({ pin, resolved, index }) => {
+              if (resolved.status === 'detached' || !resolved.drawingGeometry) return null;
+              if (!isDrawingInViewport(resolved.drawingGeometry)) return null;
+              const isSelected = pin.id === activePinId || pin.id === hoveredPinId;
+              const isDim = pin.status === 'resolved' && !isSelected;
+              return renderSvgShape(resolved.drawingGeometry, {
+                key: `drawing-${pin.id}`,
+                selected: isSelected,
+                dim: isDim,
+                interactive: mode !== 'draw',
+                title: `#${index} · ${pin.author} — ${pin.body.slice(0, 80)}`,
+                onClick: () => onSelectPin(pin.id),
+                onMouseEnter: () => onHoverPin(pin.id),
+                onMouseLeave: () => onHoverPin(null),
+              });
+            })}
+
+          {draftDrawing &&
+            renderSvgShape(draftDrawing, {
+              key: 'drawing-draft',
+              selected: true,
+              interactive: false,
+            })}
+
+          {liveDrawing &&
+            renderSvgShape(liveDrawing, {
+              key: 'drawing-live',
+              selected: false,
+              interactive: false,
+            })}
+        </svg>
+      )}
+
       {/* Region Highlight Boxes for Region Pins */}
       <AnimatePresence>
         {pinsVisible &&
@@ -375,13 +791,15 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
           pins.map(({ pin, resolved, index }) => {
             if (resolved.status === 'detached') return null;
 
-            // If a region highlight exists, anchor the marker to its top-right corner
-            const markerPoint = resolved.regionRect
-              ? {
-                  x: resolved.regionRect.x + resolved.regionRect.width,
-                  y: resolved.regionRect.y,
-                }
-              : resolved.pinPoint;
+            // Anchor marker to drawing badge, region top-right corner, or pin point
+            const markerPoint = resolved.drawingGeometry
+              ? resolved.drawingGeometry.badge
+              : resolved.regionRect
+                ? {
+                    x: resolved.regionRect.x + resolved.regionRect.width,
+                    y: resolved.regionRect.y,
+                  }
+                : resolved.pinPoint;
 
             if (!markerPoint) return null;
 
@@ -400,6 +818,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
             const isResolved = pin.status === 'resolved';
             const hasMotion = Boolean(pin.motionClip);
             const hasReplay = Boolean(pin.replaySteps && pin.replaySteps.length > 0);
+            const drawingColor = pin.anchor.drawing?.color;
             const replyCount = pin.replies.length;
 
             const classes = [
@@ -417,6 +836,20 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                 ? 'Resolved'
                 : 'Open';
 
+            const markerStyle: React.CSSProperties = {
+              transformOrigin: 'bottom left',
+              ...(drawingColor && !isFixed && !isResolved
+                ? {
+                    borderColor: drawingColor,
+                    ...(isActive
+                      ? {
+                          boxShadow: `0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2.5px ${drawingColor}66`,
+                        }
+                      : {}),
+                  }
+                : {}),
+            };
+
             return (
               <div
                 key={pin.id}
@@ -426,7 +859,7 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                 <motion.button
                   type="button"
                   className={classes}
-                  style={{ transformOrigin: 'bottom left' }}
+                  style={markerStyle}
                   initial={{ opacity: 0, scale: 0.86 }}
                   animate={{
                     opacity: isResolved && !isActive ? 0.88 : 1,
@@ -449,7 +882,16 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                   onMouseEnter={() => onHoverPin(pin.id)}
                   onMouseLeave={() => onHoverPin(null)}
                 >
-                  {isActive && <span className="pinpr-pin-pulse" />}
+                  {isActive && (
+                    <span
+                      className="pinpr-pin-pulse"
+                      style={
+                        drawingColor && !isFixed && !isResolved
+                          ? { borderColor: drawingColor }
+                          : undefined
+                      }
+                    />
+                  )}
 
                   <span
                     className="pinpr-pin-avatar-wrap"
@@ -469,6 +911,15 @@ export const PinOverlay: React.FC<PinOverlayProps> = React.memo(({
                       getInitials(pin.author)
                     )}
                   </span>
+
+                  {/* Linked drawing color dot */}
+                  {drawingColor && (
+                    <span
+                      className="calque-pin-draw-dot"
+                      style={{ backgroundColor: drawingColor }}
+                      aria-hidden="true"
+                    />
+                  )}
 
                   {/* Reply count pill */}
                   {replyCount > 0 && (

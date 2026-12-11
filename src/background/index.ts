@@ -1,4 +1,5 @@
 import { startDevReload } from '../dev/dev-reload-worker';
+import { sanitizeDrawing } from '../shared/protocol';
 import { getSettings, saveSettings } from '../shared/storage';
 import type { ExtensionSettings, RuntimeMessage } from '../shared/types';
 import { matchUrlToPr } from '../shared/url-matcher';
@@ -294,6 +295,21 @@ export async function handleRuntimeMessage(
         message.actor,
         message.githubCommentId,
         message.commitSha
+      );
+      return { ok: true, ...result };
+    }
+
+    case 'UPDATE_PIN_DRAWING': {
+      const cleanDrawing = sanitizeDrawing(message.drawing);
+      if (!cleanDrawing) {
+        return { ok: false, error: 'Invalid drawing payload' };
+      }
+      const result = await syncEngine.updatePinDrawing(
+        message.pr,
+        message.pinId,
+        message.githubCommentId,
+        cleanDrawing,
+        message.actor
       );
       return { ok: true, ...result };
     }

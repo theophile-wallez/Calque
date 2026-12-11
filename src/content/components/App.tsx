@@ -22,7 +22,9 @@ import { getDemoPins, getSettings, saveDemoPins, saveSettings } from '../../shar
 import {
   DEFAULT_SETTINGS,
   type ActionStep,
+  type AnchorDrawing,
   type DebugSourceInfo,
+  type DrawShapeKind,
   type ElementAnchor,
   type ElementStyleSnapshot,
   type ExtensionSettings,
@@ -41,11 +43,13 @@ import { buildDemoPrImpact } from '../../shared/diff-analyzer';
 import { normalizeRoute, parsePrInput } from '../../shared/url-matcher';
 import {
   PINPR_HOST_ID,
+  createAnchorForDrawing,
   createElementAnchor,
   isInsidePinPrUi,
   projectResolvedElement,
   queryReactComponentStack,
   resolveElementAnchor,
+  type ProjectedDrawing,
   type ResolvedAnchor,
 } from '../anchor';
 import { FreezeController } from '../freeze';
@@ -96,11 +100,13 @@ export interface AppProps {
 }
 
 interface DraftPinState {
-  element: HTMLElement;
+  id: number;
+  element: HTMLElement | null;
   anchor: ElementAnchor;
   context: PinContext;
   position: { x: number; y: number };
   recentSteps: ActionStep[];
+  draftDrawing?: ProjectedDrawing;
 }
 
 type SonnerTone = 'info' | 'success' | 'error' | 'violet' | 'accent';
@@ -507,7 +513,87 @@ class PinPrErrorBoundary extends React.Component<
 }
 
 const DRAG_PIN_THRESHOLD_PX = 10;
+const DRAW_MIN_DISTANCE_PX = 8;
+const DRAW_FREEHAND_STEP_PX = 3;
+const DRAW_FREEHAND_MIN_POINTS = 3;
 const DEMO_BROADCAST_CHANNEL = 'pinpr-demo-sync';
+
+function constrainDrawPoint(
+  shape: DrawShapeKind,
+  start: { x: number; y: number },
+  current: { x: number; y: number },
+  shiftKey: boolean
+): { x: number; y: number } {
+  if (!shiftKey) return current;
+  const dx = current.x - start.x;
+  const dy = current.y - start.y;
+
+  if (shape === 'rect' || shape === 'ellipse') {
+    const side = Math.max(Math.abs(dx), Math.abs(dy));
+    return {
+      x: start.x + (dx >= 0 ? side : -side),
+      y: start.y + (dy >= 0 ? side : -side),
+    };
+  }
+
+  if (shape === 'arrow' || shape === 'line') {
+    const len = Math.hypot(dx, dy);
+    if (len < 0.001) return current;
+    const step = Math.PI / 12; // 15° increments
+    const snapped = Math.round(Math.atan2(dy, dx) / step) * step;
+    return {
+      x: start.x + Math.cos(snapped) * len,
+      y: start.y + Math.sin(snapped) * len,
+    };
+  }
+
+  return current;
+}
+
+function computeDrawBadgePoint(
+  shape: DrawShapeKind,
+  start: { x: number; y: number },
+  end: { x: number; y: number },
+  points?: Array<{ x: number; y: number }>
+): { x: number; y: number } {
+  if (shape === 'rect' || shape === 'ellipse') {
+    return {
+      x: Math.max(start.x, end.x),
+      y: Math.min(start.y, end.y),
+    };
+  }
+  if (shape === 'freehand' && points && points.length > 0) {
+    const last = points[points.length - 1]!;
+    return { x: last.x, y: last.y };
+  }
+  return { x: end.x, y: end.y };
+}
+
+function suppressTrailingHostClick(): void {
+  let cleaned = false;
+  let timerId: number | null = null;
+
+  const cleanup = () => {
+    if (cleaned) return;
+    cleaned = true;
+    window.removeEventListener('click', blocker, { capture: true });
+    if (timerId !== null) {
+      window.clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const blocker = (e: MouseEvent) => {
+    if (isEventInsidePinPr(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    cleanup();
+  };
+
+  window.addEventListener('click', blocker, { capture: true });
+  timerId = window.setTimeout(cleanup, 300);
+}
 
 const DETACHED_ANCHOR: ResolvedAnchor = {
   element: null,
@@ -575,10 +661,27 @@ const AppInner: React.FC<AppProps> = ({
   const [activePinId, setActivePinId] = useState<string | null>(null);
   const [hoveredPinId, setHoveredPinId] = useState<string | null>(null);
   const [draftPin, setDraftPin] = useState<DraftPinState | null>(null);
+  const draftIdRef = useRef(0);
   const [pendingMotionClip, setPendingMotionClip] = useState<MotionClip | null>(null);
   const [recordingForDraft, setRecordingForDraft] = useState(false);
   const [recordingStartedAt, setRecordingStartedAt] = useState<number | null>(null);
   const [movingLinearPinId, setMovingLinearPinId] = useState<string | null>(null);
+
+  // Drawing annotations state
+  const [drawShape, setDrawShape] = useState<DrawShapeKind>('arrow');
+  const [drawColor, setDrawColor] = useState<string>('#FA520F');
+  const [drawStrokeWidth, setDrawStrokeWidth] = useState<number>(2.5);
+  const [liveDrawing, setLiveDrawing] = useState<ProjectedDrawing | null>(null);
+  const drawConfigRef = useRef({
+    shape: drawShape,
+    color: drawColor,
+    strokeWidth: drawStrokeWidth,
+  });
+  drawConfigRef.current = {
+    shape: drawShape,
+    color: drawColor,
+    strokeWidth: drawStrokeWidth,
+  };
 
   // Drag-to-select region marquee state
   const [dragSelectionRect, setDragSelectionRect] = useState<HighlightRect | null>(null);
@@ -1117,8 +1220,9 @@ const AppInner: React.FC<AppProps> = ({
   }, []);
 
   // rAF-throttled geometry projection on scroll/resize + debounced structural MutationObserver
-  // Disconnected completely when there are no pins or pins are hidden.
-  const shouldTrackPins = pins.length > 0 && pinsVisible;
+  // Disconnected completely when there are no pins (and no active draft drawing) or pins are hidden.
+  const shouldTrackPins =
+    (pins.length > 0 && pinsVisible) || Boolean(draftPin?.anchor.drawing);
   useEffect(() => {
     if (!shouldTrackPins) return;
 
@@ -1238,14 +1342,14 @@ const AppInner: React.FC<AppProps> = ({
     return { openPinsCount: open, fixedPinsCount: fixed };
   }, [pins]);
 
-  // Compute active hover target (either hovering in pin mode OR hovering an existing pin without region box)
+  // Compute active hover target (either hovering in pin mode OR hovering an existing pin without region/drawing)
   const effectiveHoverTarget = useMemo<HoveredTarget | null>(() => {
     if (mode === 'pin' && pinHoverTarget) return pinHoverTarget;
     if (hoveredPinId) {
       const res = resolvedMap.get(hoveredPinId);
       const pin = pins.find((p) => p.id === hoveredPinId);
-      // Region pins already display a dedicated dashed region box that brightens on hover
-      if (res?.rect && pin && !res.regionRect) {
+      // Region & drawing pins highlight their own region box / SVG shape on hover
+      if (res?.rect && pin && !res.regionRect && !res.drawingGeometry) {
         return {
           rect: res.rect,
           label: pin.anchor.reactComponent
@@ -1256,6 +1360,26 @@ const AppInner: React.FC<AppProps> = ({
     }
     return null;
   }, [mode, pinHoverTarget, hoveredPinId, resolvedMap, pins]);
+
+  // Project live geometry for an open draft drawing (re-projects on scroll/resize & reflects live color/stroke edits)
+  const activeDraftDrawing = useMemo<ProjectedDrawing | null>(() => {
+    void layoutTick;
+    if (!draftPin?.anchor.drawing) return null;
+    if (draftPin.element && draftPin.element.isConnected) {
+      const projected = projectResolvedElement(draftPin.element, draftPin.anchor, 'exact', 1);
+      if (projected.drawingGeometry) {
+        return projected.drawingGeometry;
+      }
+    }
+    if (draftPin.draftDrawing) {
+      return {
+        ...draftPin.draftDrawing,
+        color: draftPin.anchor.drawing.color,
+        strokeWidth: draftPin.anchor.drawing.strokeWidth ?? draftPin.draftDrawing.strokeWidth,
+      };
+    }
+    return null;
+  }, [draftPin, layoutTick]);
 
   // Finalize a captured motion clip (used by both manual stop and MotionRecorder onAutoStop)
   const finishMotionRecording = useCallback(
@@ -1307,6 +1431,7 @@ const AppInner: React.FC<AppProps> = ({
       setPrConfigOpen(false);
       setPinHoverTarget(null);
       setDragSelectionRect(null);
+      setLiveDrawing(null);
       setInspectorState({ element: null, rect: null, styles: null });
 
       const trackedEl = forDraft && draftPin ? draftPin.element : null;
@@ -1423,7 +1548,9 @@ const AppInner: React.FC<AppProps> = ({
         setActivePinId(null);
         setPrConfigOpen(false);
         setMode('idle');
+        draftIdRef.current += 1;
         setDraftPin({
+          id: draftIdRef.current,
           element: targetEl,
           anchor,
           context,
@@ -1855,6 +1982,258 @@ const AppInner: React.FC<AppProps> = ({
     };
   }, [mode, capturePinForElement]);
 
+  // Interactive Drawing Capture mode (rect, ellipse, arrow, line, freehand)
+  useEffect(() => {
+    if (mode !== 'draw') {
+      setLiveDrawing(null);
+      return;
+    }
+
+    let drawRaf: number | null = null;
+    let pendingLive: ProjectedDrawing | null = null;
+
+    let activeDrag: {
+      shape: DrawShapeKind;
+      color: string;
+      strokeWidth: number;
+      start: { x: number; y: number };
+      points: Array<{ x: number; y: number }>;
+    } | null = null;
+
+    const scheduleLiveDrawing = (geom: ProjectedDrawing | null) => {
+      pendingLive = geom;
+      if (drawRaf !== null) return;
+      drawRaf = window.requestAnimationFrame(() => {
+        drawRaf = null;
+        setLiveDrawing(pendingLive);
+      });
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      if (isEventInsidePinPr(e)) return;
+
+      e.preventDefault();
+      e.stopPropagation();
+
+      const { shape, color, strokeWidth } = drawConfigRef.current;
+      const start = { x: e.clientX, y: e.clientY };
+      activeDrag = {
+        shape,
+        color,
+        strokeWidth,
+        start,
+        points: [start],
+      };
+
+      setActivePinId(null);
+      setPrConfigOpen(false);
+      setDraftPin(null);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (!activeDrag) return;
+      const raw = { x: e.clientX, y: e.clientY };
+      const end = constrainDrawPoint(activeDrag.shape, activeDrag.start, raw, e.shiftKey);
+
+      if (activeDrag.shape === 'freehand') {
+        const last = activeDrag.points[activeDrag.points.length - 1];
+        if (!last || Math.hypot(end.x - last.x, end.y - last.y) >= DRAW_FREEHAND_STEP_PX) {
+          activeDrag.points.push(end);
+        }
+      }
+
+      const dist = Math.hypot(end.x - activeDrag.start.x, end.y - activeDrag.start.y);
+      if (dist >= 4 || activeDrag.points.length >= 2) {
+        const pointsCopy =
+          activeDrag.shape === 'freehand' ? [...activeDrag.points] : undefined;
+        scheduleLiveDrawing({
+          shape: activeDrag.shape,
+          color: activeDrag.color,
+          strokeWidth: activeDrag.strokeWidth,
+          start: activeDrag.start,
+          end,
+          ...(pointsCopy ? { points: pointsCopy } : {}),
+          badge: computeDrawBadgePoint(activeDrag.shape, activeDrag.start, end, pointsCopy),
+        });
+      }
+    };
+
+    const cancelActiveDrag = () => {
+      if (drawRaf !== null) {
+        window.cancelAnimationFrame(drawRaf);
+        drawRaf = null;
+      }
+      pendingLive = null;
+      activeDrag = null;
+      setLiveDrawing(null);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!activeDrag) return;
+      const finished = activeDrag;
+      activeDrag = null;
+
+      e.preventDefault();
+      e.stopPropagation();
+      suppressTrailingHostClick();
+
+      if (drawRaf !== null) {
+        window.cancelAnimationFrame(drawRaf);
+        drawRaf = null;
+      }
+      pendingLive = null;
+      setLiveDrawing(null);
+
+      const rawEnd = { x: e.clientX, y: e.clientY };
+      const end = constrainDrawPoint(finished.shape, finished.start, rawEnd, e.shiftKey);
+
+      if (finished.shape === 'freehand') {
+        const last = finished.points[finished.points.length - 1];
+        if (!last || Math.hypot(end.x - last.x, end.y - last.y) >= 1) {
+          finished.points.push(end);
+        }
+      }
+
+      const dist = Math.hypot(end.x - finished.start.x, end.y - finished.start.y);
+      const meetsMinSize =
+        finished.shape === 'freehand'
+          ? finished.points.length >= DRAW_FREEHAND_MIN_POINTS
+          : dist >= DRAW_MIN_DISTANCE_PX;
+
+      if (!meetsMinSize) return;
+
+      const rawPoints = finished.shape === 'freehand' ? [...finished.points] : undefined;
+      const { anchor, element } = createAnchorForDrawing(
+        finished.start,
+        end,
+        finished.shape,
+        finished.color,
+        finished.strokeWidth,
+        rawPoints
+      );
+
+      if (element) {
+        const cachedFiber = fiberCacheRef.current.get(element);
+        if (cachedFiber?.reactComponent && !anchor.reactComponent) {
+          anchor.reactComponent = cachedFiber.reactComponent;
+        }
+        if (cachedFiber?.debugSource && !anchor.debugSource) {
+          anchor.debugSource = cachedFiber.debugSource;
+        }
+      }
+
+      const recentSteps = recorderRef.current?.getRecentSteps(6) ?? [];
+      const elementStyles = element ? inspectElementStyles(element) : undefined;
+      const commitSha = readPageCommitSha();
+      const context: PinContext = {
+        url: window.location.href,
+        route: normalizeRoute(window.location.pathname + window.location.search),
+        viewport: {
+          width: window.innerWidth,
+          height: window.innerHeight,
+          dpr: window.devicePixelRatio || 1,
+        },
+        colorScheme: detectColorScheme(),
+        userAgent: navigator.userAgent,
+        ...(elementStyles ? { elementStyles } : {}),
+        ...(commitSha ? { commitSha } : {}),
+      };
+
+      const projectedGeom =
+        element && element.isConnected
+          ? projectResolvedElement(element, anchor, 'exact', 1).drawingGeometry
+          : undefined;
+      const fallbackBadge = computeDrawBadgePoint(
+        finished.shape,
+        finished.start,
+        end,
+        rawPoints
+      );
+      const draftDrawing: ProjectedDrawing = projectedGeom ?? {
+        shape: finished.shape,
+        color: finished.color,
+        strokeWidth: finished.strokeWidth,
+        start: finished.start,
+        end,
+        ...(rawPoints ? { points: rawPoints } : {}),
+        badge: fallbackBadge,
+      };
+
+      if (freezeRef.current?.isFrozen()) {
+        freezeRef.current.disable();
+      }
+
+      draftIdRef.current += 1;
+      const createdDraftId = draftIdRef.current;
+
+      setActivePinId(null);
+      setPrConfigOpen(false);
+      setMode('idle');
+      setDraftPin({
+        id: createdDraftId,
+        element,
+        anchor,
+        context,
+        position: draftDrawing.badge,
+        recentSteps,
+        draftDrawing,
+      });
+
+      // Async React Fiber enrichment for drawn anchor element if not yet cached
+      if (element && (!anchor.reactComponent || !anchor.debugSource)) {
+        void queryReactComponentStack(element).then(({ reactComponent, debugSource }) => {
+          if (!reactComponent && !debugSource) return;
+          fiberCacheRef.current.set(element, { reactComponent, debugSource });
+          setDraftPin((prev) => {
+            if (!prev || prev.id !== createdDraftId) return prev;
+            return {
+              ...prev,
+              anchor: {
+                ...prev.anchor,
+                ...(reactComponent && !prev.anchor.reactComponent ? { reactComponent } : {}),
+                ...(debugSource && !prev.anchor.debugSource ? { debugSource } : {}),
+              },
+            };
+          });
+        });
+      }
+    };
+
+    const onWindowClickCapture = (e: MouseEvent) => {
+      if (isEventInsidePinPr(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    };
+
+    window.addEventListener('pointerdown', onPointerDown, { capture: true });
+    window.addEventListener('pointermove', onPointerMove, { capture: true, passive: true });
+    window.addEventListener('pointerup', onPointerUp, { capture: true });
+    window.addEventListener('pointercancel', cancelActiveDrag, { capture: true });
+    window.addEventListener('click', onWindowClickCapture, { capture: true });
+
+    const prevCursor = document.body?.style.cursor ?? '';
+    const prevUserSelect = document.body?.style.userSelect ?? '';
+    if (document.body) {
+      document.body.style.cursor = 'crosshair';
+      document.body.style.userSelect = 'none';
+    }
+
+    return () => {
+      if (drawRaf !== null) window.cancelAnimationFrame(drawRaf);
+      window.removeEventListener('pointerdown', onPointerDown, { capture: true });
+      window.removeEventListener('pointermove', onPointerMove, { capture: true });
+      window.removeEventListener('pointerup', onPointerUp, { capture: true });
+      window.removeEventListener('pointercancel', cancelActiveDrag, { capture: true });
+      window.removeEventListener('click', onWindowClickCapture, { capture: true });
+      if (document.body) {
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+      }
+    };
+  }, [mode]);
+
   // Compute live Inspector locked rect & Alt distance measurements
   const {
     effectiveInspectorEl,
@@ -1991,6 +2370,9 @@ const AppInner: React.FC<AppProps> = ({
     if (key === 'c') {
       e.preventDefault();
       setMode((m) => (m === 'pin' ? 'idle' : 'pin'));
+    } else if (key === 'a') {
+      e.preventDefault();
+      setMode((m) => (m === 'draw' ? 'idle' : 'draw'));
     } else if (key === 's') {
       e.preventDefault();
       if (e.shiftKey) {
@@ -2300,6 +2682,92 @@ const AppInner: React.FC<AppProps> = ({
       }
     },
     [pr, currentAuthor, standalone, broadcastDemoPins, pushToast, pushSonner, syncNow]
+  );
+
+  const handleUpdateDraftDrawing = useCallback((nextDrawing: AnchorDrawing) => {
+    setDrawColor(nextDrawing.color);
+    if (nextDrawing.strokeWidth !== undefined) {
+      setDrawStrokeWidth(nextDrawing.strokeWidth);
+    }
+    setDraftPin((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        anchor: {
+          ...prev.anchor,
+          drawing: nextDrawing,
+        },
+        ...(prev.draftDrawing
+          ? {
+              draftDrawing: {
+                ...prev.draftDrawing,
+                color: nextDrawing.color,
+                strokeWidth: nextDrawing.strokeWidth ?? prev.draftDrawing.strokeWidth,
+              },
+            }
+          : {}),
+      };
+    });
+  }, []);
+
+  const handleUpdatePinDrawing = useCallback(
+    async (pin: PinThread, nextDrawing: AnchorDrawing) => {
+      const targetPr = pr ?? pin.pr;
+      const now = new Date().toISOString();
+
+      const applyDrawing = (p: PinThread): PinThread => ({
+        ...p,
+        anchor: {
+          ...p.anchor,
+          drawing: nextDrawing,
+        },
+        updatedAt: now,
+      });
+
+      // Optimistic local update so the SVG recolors instantaneously
+      setPins((prev) => {
+        const next = prev.map((p) => (p.id === pin.id ? applyDrawing(p) : p));
+        prevPinsRef.current = next;
+        return next;
+      });
+
+      if (standalone || targetPr.isDemo) {
+        const current = await getDemoPins(targetPr);
+        const nextPins = current.map((p) => (p.id === pin.id ? applyDrawing(p) : p));
+        await saveDemoPins(targetPr, nextPins);
+        prevPinsRef.current = nextPins;
+        setPins(nextPins);
+        setLastSyncedAt(now);
+        setSyncStatus('synced');
+        broadcastDemoPins(targetPr, nextPins, now);
+        return;
+      }
+
+      const res = await sendRuntimeMessage<{
+        pin: PinThread;
+        pins: PinThread[];
+        lastSyncedAt: string;
+        usedFallback?: boolean;
+      }>({
+        type: 'UPDATE_PIN_DRAWING',
+        pr: targetPr,
+        pinId: pin.id,
+        githubCommentId: pin.githubCommentId,
+        drawing: nextDrawing,
+        actor: currentAuthor,
+      });
+
+      if (res.ok) {
+        prevPinsRef.current = res.pins;
+        setPins(res.pins);
+        setLastSyncedAt(res.lastSyncedAt);
+        setSyncStatus('synced');
+      } else {
+        pushToast(`Failed to update drawing: ${res.error}`, 'error', 4000);
+        void syncNow(targetPr, { force: true, silent: true });
+      }
+    },
+    [pr, currentAuthor, standalone, broadcastDemoPins, pushToast, syncNow]
   );
 
   const handleDeletePin = useCallback(
@@ -2777,6 +3245,9 @@ const AppInner: React.FC<AppProps> = ({
 
   const activePinResolved = activePin ? resolvedMap.get(activePin.id) : undefined;
   const activePinPosition = useMemo(() => {
+    if (activePinResolved?.drawingGeometry) {
+      return activePinResolved.drawingGeometry.badge;
+    }
     if (activePinResolved?.regionRect) {
       return {
         x: activePinResolved.regionRect.x + activePinResolved.regionRect.width,
@@ -2826,6 +3297,10 @@ const AppInner: React.FC<AppProps> = ({
 
   const handleTogglePinMode = useCallback(() => {
     setMode((m) => (m === 'pin' ? 'idle' : 'pin'));
+  }, []);
+
+  const handleToggleDrawMode = useCallback(() => {
+    setMode((m) => (m === 'draw' ? 'idle' : 'draw'));
   }, []);
 
   const handleToggleFreeze = useCallback(() => {
@@ -2913,7 +3388,7 @@ const AppInner: React.FC<AppProps> = ({
   return (
     <MotionConfig reducedMotion="user">
       <div className="pinpr-root" data-pinpr-ui="true">
-        {/* Avatar Pin Markers, Region Boxes, Drag Marquee, Freeze/Motion Banners & Replay Highlight */}
+        {/* Avatar Pin Markers, Vector Drawings, Region Boxes, Drag Marquee, Freeze/Motion Banners & Replay Highlight */}
         <PinOverlay
           pins={resolvedPins}
           pinsVisible={pinsVisible}
@@ -2921,6 +3396,8 @@ const AppInner: React.FC<AppProps> = ({
           hoveredPinId={hoveredPinId}
           hoveredTarget={effectiveHoverTarget}
           dragSelectionRect={dragSelectionRect}
+          liveDrawing={liveDrawing}
+          draftDrawing={activeDraftDrawing}
           mode={mode}
           frozen={frozen}
           timeScale={timeScale}
@@ -2965,7 +3442,7 @@ const AppInner: React.FC<AppProps> = ({
         <AnimatePresence>
           {draftPin && mode !== 'recording' ? (
             <PinPopover
-              key={`draft-${draftPin.anchor.cssSelector}`}
+              key={`draft-${draftPin.id}`}
               mode="create"
               anchor={draftPin.anchor}
               context={draftPin.context}
@@ -2974,6 +3451,7 @@ const AppInner: React.FC<AppProps> = ({
               attachedMotionClip={pendingMotionClip}
               author={currentAuthor}
               ideScheme={settings.ideScheme}
+              onUpdateDraftDrawing={handleUpdateDraftDrawing}
               onRecordMotion={() => startMotionRecording(true)}
               onClearMotionClip={() => setPendingMotionClip(null)}
               onSubmit={(payload) => void handleCreatePin(payload)}
@@ -2997,6 +3475,7 @@ const AppInner: React.FC<AppProps> = ({
               onClose={() => setActivePinId(null)}
               onReply={(body) => void handleReplyPin(activePin, body)}
               onSetStatus={(status) => void handleSetPinStatus(activePin, status)}
+              onUpdateDrawing={(drawing) => void handleUpdatePinDrawing(activePin, drawing)}
               onCopyDeepLink={() => void handleCopyDeepLink(activePin)}
               onMoveToLinear={() => void handleMoveToLinear(activePin)}
               onDelete={() => void handleDeletePin(activePin)}
@@ -3146,6 +3625,9 @@ const AppInner: React.FC<AppProps> = ({
         {/* Draggable Floating Toolbar */}
         <Toolbar
           mode={mode}
+          drawShape={drawShape}
+          drawColor={drawColor}
+          drawStrokeWidth={drawStrokeWidth}
           frozen={frozen}
           timeScale={timeScale}
           inboxOpen={inboxOpen}
@@ -3158,6 +3640,10 @@ const AppInner: React.FC<AppProps> = ({
           syncStatus={syncStatus}
           demoPersona={settings.demoPersona}
           onTogglePinMode={handleTogglePinMode}
+          onToggleDrawMode={handleToggleDrawMode}
+          onSelectDrawShape={setDrawShape}
+          onSelectDrawColor={setDrawColor}
+          onSelectDrawStrokeWidth={setDrawStrokeWidth}
           onToggleFreeze={handleToggleFreeze}
           onToggleSlowMo={toggleSlowMo}
           onToggleRecordMotion={handleToggleRecordMotion}

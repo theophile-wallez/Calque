@@ -8,32 +8,39 @@ import {
   Check,
   CheckCircle2,
   ChevronRight,
+  Circle,
   Code2,
   ExternalLink,
   HelpCircle,
   Link2,
   Loader2,
+  Minus,
   Palette,
+  Pencil,
   Play,
   RotateCcw,
   Send,
   Sparkles,
+  Square,
   Trash2,
   Type,
   Wrench,
   X,
 } from 'lucide-react';
 import { buildIdeUrl } from '../../shared/protocol';
-import type {
-  ActionStep,
-  DebugSourceInfo,
-  ElementAnchor,
-  IdeScheme,
-  MotionClip,
-  PinCategory,
-  PinContext,
-  PinStatus,
-  PinThread,
+import {
+  DRAW_COLORS,
+  type ActionStep,
+  type AnchorDrawing,
+  type DebugSourceInfo,
+  type DrawShapeKind,
+  type ElementAnchor,
+  type IdeScheme,
+  type MotionClip,
+  type PinCategory,
+  type PinContext,
+  type PinStatus,
+  type PinThread,
 } from '../../shared/types';
 import { MotionPlayer } from './MotionPlayer';
 
@@ -53,6 +60,7 @@ export interface PinPopoverCreateProps {
   attachedMotionClip: MotionClip | null;
   author: string;
   ideScheme?: IdeScheme;
+  onUpdateDraftDrawing?: (drawing: AnchorDrawing) => void;
   onRecordMotion: () => void;
   onClearMotionClip?: () => void;
   onSubmit: (payload: CreatePinPayload) => void;
@@ -70,6 +78,7 @@ export interface PinPopoverViewProps {
   onClose: () => void;
   onReply: (body: string) => void;
   onSetStatus: (status: PinStatus) => void;
+  onUpdateDrawing?: (drawing: AnchorDrawing) => void;
   onCopyDeepLink: () => void;
   onMoveToLinear: () => void;
   onDelete: () => void;
@@ -86,6 +95,90 @@ const CATEGORIES: Array<{ id: PinCategory; label: string; icon: React.ReactNode 
   { id: 'bug', label: 'Bug', icon: <Bug size={11} /> },
   { id: 'question', label: 'Question', icon: <HelpCircle size={11} /> },
 ];
+
+const DRAWING_SHAPE_META: Record<DrawShapeKind, { label: string; icon: React.ReactNode }> = {
+  rect: { label: 'Box', icon: <Square size={12} /> },
+  ellipse: { label: 'Ellipse', icon: <Circle size={12} /> },
+  arrow: { label: 'Arrow', icon: <ArrowUpRight size={13} /> },
+  line: { label: 'Line', icon: <Minus size={13} /> },
+  freehand: { label: 'Freehand', icon: <Pencil size={11} /> },
+};
+
+const POPOVER_STROKE_WIDTHS: Array<{ value: number; label: string }> = [
+  { value: 2, label: 'Thin stroke (2px)' },
+  { value: 3, label: 'Medium stroke (3px)' },
+  { value: 5, label: 'Thick stroke (5px)' },
+];
+
+function matchStrokeOption(width: number | undefined): number {
+  const w = width ?? 2.5;
+  if (w < 2.5) return 2;
+  if (w <= 4) return 3;
+  return 5;
+}
+
+const DrawingControlsBar: React.FC<{
+  drawing: AnchorDrawing;
+  onChange: (next: AnchorDrawing) => void;
+}> = ({ drawing, onChange }) => {
+  const meta = DRAWING_SHAPE_META[drawing.shape] ?? DRAWING_SHAPE_META.arrow;
+  const activeStroke = matchStrokeOption(drawing.strokeWidth);
+
+  return (
+    <div className="calque-drawing-bar" role="group" aria-label="Drawing annotation style">
+      <span className="calque-drawing-bar-label">
+        <span
+          className="calque-drawing-bar-dot"
+          style={{ backgroundColor: drawing.color }}
+          aria-hidden="true"
+        />
+        {meta.icon}
+        <span>{meta.label}</span>
+      </span>
+
+      <div className="calque-drawing-bar-controls">
+        <div className="calque-draw-swatches" role="group" aria-label="Shape color">
+          {DRAW_COLORS.map((c) => {
+            const active = drawing.color.toLowerCase() === c.hex.toLowerCase();
+            return (
+              <button
+                key={c.id}
+                type="button"
+                className={`calque-swatch ${active ? 'calque-swatch--active' : ''}`}
+                style={{ backgroundColor: c.hex }}
+                onClick={() => onChange({ ...drawing, color: c.hex })}
+                aria-label={`Set drawing color to ${c.label}`}
+                aria-pressed={active}
+                title={c.label}
+              />
+            );
+          })}
+        </div>
+
+        <div className="calque-draw-sep" />
+
+        <div className="calque-draw-group" role="group" aria-label="Stroke width">
+          {POPOVER_STROKE_WIDTHS.map((sw) => {
+            const active = activeStroke === sw.value;
+            return (
+              <button
+                key={sw.value}
+                type="button"
+                className={`calque-stroke-btn ${active ? 'calque-stroke-btn--active' : ''}`}
+                onClick={() => onChange({ ...drawing, strokeWidth: sw.value })}
+                aria-label={sw.label}
+                aria-pressed={active}
+                title={sw.label}
+              >
+                <span className="calque-stroke-bar" style={{ height: sw.value }} />
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
 
 function formatRelativeTime(iso: string): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -346,7 +439,11 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
         <div className="pinpr-popover-header">
           <div className="pinpr-popover-header-left">
             <span className="pinpr-pill pinpr-pill--open">
-              {props.anchor.region ? 'New Region Pin' : 'New Pin'}
+              {props.anchor.drawing
+                ? 'New Drawing'
+                : props.anchor.region
+                  ? 'New Region Pin'
+                  : 'New Pin'}
             </span>
             <span style={{ fontSize: 11.5, color: 'var(--pinpr-text-muted)' }}>
               as <strong style={{ color: 'var(--pinpr-text)' }}>{props.author}</strong>
@@ -435,6 +532,14 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
               );
             })}
           </div>
+
+          {/* Drawing color & stroke bar (live-updates shape on page) */}
+          {props.anchor.drawing && props.onUpdateDraftDrawing && (
+            <DrawingControlsBar
+              drawing={props.anchor.drawing}
+              onChange={props.onUpdateDraftDrawing}
+            />
+          )}
 
           {/* Comment body */}
           <textarea
@@ -765,6 +870,14 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             {pin.context.colorScheme === 'dark' ? 'Dark' : 'Light'}
           </span>
         </div>
+
+        {/* Drawing color & stroke bar for drawn annotations */}
+        {pin.anchor.drawing && props.onUpdateDrawing && (
+          <DrawingControlsBar
+            drawing={pin.anchor.drawing}
+            onChange={props.onUpdateDrawing}
+          />
+        )}
 
         {/* Pin comment body */}
         <div className="pinpr-comment-body">{pin.body}</div>

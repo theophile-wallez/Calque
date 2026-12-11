@@ -1,7 +1,11 @@
+import { sanitizeDrawing } from '../shared/protocol';
 import type {
+  AnchorDrawing,
   AnchorRegion,
   DebugSourceInfo,
+  DrawShapeKind,
   ElementAnchor,
+  NormalizedPoint,
 } from '../shared/types';
 import type {
   InspectFiberRequestDetail,
@@ -13,6 +17,16 @@ const PINPR_INSPECT_FIBER_RESULT_EVENT = 'pinpr:inspect-fiber-result';
 
 export const PINPR_HOST_ID = 'pinpr-extension-root';
 
+export interface ProjectedDrawing {
+  shape: DrawShapeKind;
+  color: string;
+  strokeWidth: number;
+  start: { x: number; y: number };
+  end: { x: number; y: number };
+  points?: Array<{ x: number; y: number }>;
+  badge: { x: number; y: number };
+}
+
 export interface ResolvedAnchor {
   element: HTMLElement | null;
   status: 'exact' | 'fuzzy' | 'detached';
@@ -20,6 +34,7 @@ export interface ResolvedAnchor {
   rect: DOMRect | null;
   pinPoint: { x: number; y: number } | null;
   regionRect: { x: number; y: number; width: number; height: number } | null;
+  drawingGeometry?: ProjectedDrawing;
 }
 
 /**
@@ -58,7 +73,11 @@ export function isInsidePinPrUi(node: Node | null): boolean {
   let current: Node | null = node;
   while (current) {
     if (current instanceof Element) {
-      if (current.id === PINPR_HOST_ID || current.hasAttribute('data-pinpr-ui')) {
+      if (
+        current.id === PINPR_HOST_ID ||
+        current.hasAttribute('data-pinpr-ui') ||
+        current.hasAttribute('data-pinpr-root')
+      ) {
         return true;
       }
     }
@@ -645,7 +664,335 @@ function clampRange(
 ): number {
   if (!Number.isFinite(value)) return fallback;
   const clamped = Math.max(min, Math.min(max, value));
-  return Math.round(clamped * 10000) / 10000;
+  const rounded = Math.round(clamped * 10000) / 10000;
+  return rounded === 0 ? 0 : rounded;
+}
+
+function pointToSegmentDistance(
+  p: { x: number; y: number },
+  a: { x: number; y: number },
+  b: { x: number; y: number }
+): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    return Math.hypot(p.x - a.x, p.y - a.y);
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  const projX = a.x + t * dx;
+  const projY = a.y + t * dy;
+  return Math.hypot(p.x - projX, p.y - projY);
+}
+
+/**
+ * Simplifies a polyline using iterative Ramer-Douglas-Peucker while always preserving
+ * start and end points. If the result still exceeds `maxPoints`, evenly downsamples
+ * while preserving endpoints.
+ */
+export function simplifyPolyline(
+  points: Array<{ x: number; y: number }>,
+  epsilon = 2.5,
+  maxPoints = 80
+): Array<{ x: number; y: number }> {
+  const cap = Math.max(0, Math.floor(maxPoints));
+  if (cap === 0 || points.length === 0) {
+    return [];
+  }
+  if (cap === 1) {
+    const first = points[0]!;
+    return [{ x: first.x, y: first.y }];
+  }
+  if (points.length <= 2) {
+    return points.map((p) => ({ x: p.x, y: p.y }));
+  }
+
+  const eps = Number.isFinite(epsilon) && epsilon >= 0 ? epsilon : 2.5;
+  const keep = new Uint8Array(points.length);
+  keep[0] = 1;
+  keep[points.length - 1] = 1;
+
+  const stack: Array<[number, number]> = [[0, points.length - 1]];
+  while (stack.length > 0) {
+    const [startIdx, endIdx] = stack.pop()!;
+    if (endIdx - startIdx <= 1) continue;
+
+    const startPt = points[startIdx]!;
+    const endPt = points[endIdx]!;
+    let maxDist = -1;
+    let maxIdx = -1;
+
+    for (let i = startIdx + 1; i < endIdx; i++) {
+      const dist = pointToSegmentDistance(points[i]!, startPt, endPt);
+      if (dist > maxDist) {
+        maxDist = dist;
+        maxIdx = i;
+      }
+    }
+
+    if (maxDist > eps && maxIdx !== -1) {
+      keep[maxIdx] = 1;
+      stack.push([startIdx, maxIdx], [maxIdx, endIdx]);
+    }
+  }
+
+  const simplified: Array<{ x: number; y: number }> = [];
+  for (let i = 0; i < points.length; i++) {
+    if (keep[i]) {
+      const pt = points[i]!;
+      simplified.push({ x: pt.x, y: pt.y });
+    }
+  }
+
+  if (simplified.length <= cap) {
+    return simplified;
+  }
+
+  const downsampled: Array<{ x: number; y: number }> = [];
+  const lastIdx = simplified.length - 1;
+  for (let i = 0; i < cap; i++) {
+    const srcIdx = i === cap - 1 ? lastIdx : Math.round((i * lastIdx) / (cap - 1));
+    const pt = simplified[srcIdx]!;
+    downsampled.push({ x: pt.x, y: pt.y });
+  }
+  return downsampled;
+}
+
+/**
+ * Projects a normalized `AnchorDrawing` into live viewport coordinates relative to `rect`,
+ * computing the pin badge position for each shape kind.
+ */
+export function projectDrawingToViewport(
+  drawing: AnchorDrawing,
+  rect: DOMRect | { left: number; top: number; width: number; height: number }
+): ProjectedDrawing {
+  const width = Math.max(1, rect.width);
+  const height = Math.max(1, rect.height);
+  const projectPoint = (p: NormalizedPoint): { x: number; y: number } => ({
+    x: rect.left + p.x * width,
+    y: rect.top + p.y * height,
+  });
+
+  const start = projectPoint(drawing.start);
+  const end = projectPoint(drawing.end);
+  const points =
+    drawing.points && drawing.points.length > 0
+      ? drawing.points.map(projectPoint)
+      : undefined;
+
+  let badge: { x: number; y: number };
+  if (drawing.shape === 'rect' || drawing.shape === 'ellipse') {
+    badge = {
+      x: Math.max(start.x, end.x),
+      y: Math.min(start.y, end.y),
+    };
+  } else if (drawing.shape === 'freehand') {
+    const lastPt = points && points.length > 0 ? points[points.length - 1]! : end;
+    badge = { x: lastPt.x, y: lastPt.y };
+  } else {
+    badge = { x: end.x, y: end.y };
+  }
+
+  return {
+    shape: drawing.shape,
+    color: drawing.color,
+    strokeWidth: drawing.strokeWidth ?? 2.5,
+    start,
+    end,
+    ...(points ? { points } : {}),
+    badge,
+  };
+}
+
+function toPageHtmlElement(el: Element | null): HTMLElement | null {
+  let current: Element | null = el;
+  while (current) {
+    if (isInsidePinPrUi(current)) {
+      return null;
+    }
+    if (current === document.documentElement) {
+      return null;
+    }
+    if (current instanceof HTMLElement) {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function pickAnchorElementAtPoint(x: number, y: number): HTMLElement | null {
+  if (typeof document.elementFromPoint === 'function') {
+    const direct = toPageHtmlElement(document.elementFromPoint(x, y));
+    if (direct) {
+      return direct;
+    }
+  }
+
+  if (typeof document.elementsFromPoint === 'function') {
+    const stack = document.elementsFromPoint(x, y);
+    for (const candidate of stack) {
+      const resolved = toPageHtmlElement(candidate);
+      if (resolved) {
+        return resolved;
+      }
+    }
+  }
+
+  return document.body instanceof HTMLElement ? document.body : null;
+}
+
+function buildBaseElementAnchor(
+  element: HTMLElement,
+  clientX: number,
+  clientY: number
+): ElementAnchor {
+  const rect = element.getBoundingClientRect();
+  const offsetX = rect.width > 0 ? clamp01((clientX - rect.left) / rect.width) : 0.5;
+  const offsetY = rect.height > 0 ? clamp01((clientY - rect.top) / rect.height) : 0.5;
+
+  const testIdObj = getTestIdAttr(element);
+  const stableId = element.id && isStableId(element.id) ? element.id : undefined;
+  const role = getImplicitRole(element);
+  const ariaLabel = getAccessibleLabel(element);
+  const textSnippet = getNormalizedTextSnippet(element, 80, true);
+  const domDebugSource = readDebugSourceFromDom(element);
+
+  const anchor: ElementAnchor = {
+    route: getCurrentRoute(),
+    cssSelector: buildResilientCssSelector(element),
+    xpath: buildXPath(element),
+    tagName: element.tagName.toLowerCase(),
+    offsetRatio: {
+      x: offsetX,
+      y: offsetY,
+    },
+    pageFallback: {
+      x: Math.round(clientX + window.scrollX),
+      y: Math.round(clientY + window.scrollY),
+    },
+  };
+
+  if (testIdObj) anchor.testId = testIdObj.value;
+  if (stableId) anchor.id = stableId;
+  if (role) anchor.role = role;
+  if (ariaLabel) anchor.ariaLabel = ariaLabel;
+  if (textSnippet) anchor.textSnippet = textSnippet;
+  if (domDebugSource) anchor.debugSource = domDebugSource;
+
+  return anchor;
+}
+
+/**
+ * Anchors a viewport-space vector drawing (`rect`, `ellipse`, `arrow`, `line`, `freehand`)
+ * to the best underlying page element (falling back to `document.body`).
+ */
+export function createAnchorForDrawing(
+  startViewport: { x: number; y: number },
+  endViewport: { x: number; y: number },
+  shape: DrawShapeKind,
+  color: string,
+  strokeWidth: number,
+  rawPointsViewport?: Array<{ x: number; y: number }>
+): { anchor: ElementAnchor; element: HTMLElement | null } {
+  const simplifiedPoints =
+    shape === 'freehand' && rawPointsViewport && rawPointsViewport.length >= 2
+      ? simplifyPolyline(rawPointsViewport, 2.5, 80)
+      : undefined;
+
+  let minX: number;
+  let maxX: number;
+  let minY: number;
+  let maxY: number;
+
+  if (shape === 'freehand' && rawPointsViewport && rawPointsViewport.length > 0) {
+    minX = Infinity;
+    maxX = -Infinity;
+    minY = Infinity;
+    maxY = -Infinity;
+    for (const pt of rawPointsViewport) {
+      if (pt.x < minX) minX = pt.x;
+      if (pt.x > maxX) maxX = pt.x;
+      if (pt.y < minY) minY = pt.y;
+      if (pt.y > maxY) maxY = pt.y;
+    }
+  } else {
+    minX = Math.min(startViewport.x, endViewport.x);
+    maxX = Math.max(startViewport.x, endViewport.x);
+    minY = Math.min(startViewport.y, endViewport.y);
+    maxY = Math.max(startViewport.y, endViewport.y);
+  }
+
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+
+  let badgeX: number;
+  let badgeY: number;
+  if (shape === 'rect' || shape === 'ellipse') {
+    badgeX = Math.max(startViewport.x, endViewport.x);
+    badgeY = Math.min(startViewport.y, endViewport.y);
+  } else if (shape === 'freehand') {
+    const lastPt =
+      simplifiedPoints && simplifiedPoints.length > 0
+        ? simplifiedPoints[simplifiedPoints.length - 1]!
+        : endViewport;
+    badgeX = lastPt.x;
+    badgeY = lastPt.y;
+  } else {
+    badgeX = endViewport.x;
+    badgeY = endViewport.y;
+  }
+
+  const element = pickAnchorElementAtPoint(centerX, centerY);
+  const rect = element
+    ? element.getBoundingClientRect()
+    : {
+        left: 0,
+        top: 0,
+        width: window.innerWidth || 1,
+        height: window.innerHeight || 1,
+      };
+
+  const anchor: ElementAnchor = element
+    ? buildBaseElementAnchor(element, badgeX, badgeY)
+    : {
+        route: getCurrentRoute(),
+        cssSelector: 'body',
+        xpath: '/html/body',
+        tagName: 'body',
+        offsetRatio: {
+          x: clamp01((badgeX - rect.left) / Math.max(1, rect.width)),
+          y: clamp01((badgeY - rect.top) / Math.max(1, rect.height)),
+        },
+        pageFallback: {
+          x: Math.round(badgeX + window.scrollX),
+          y: Math.round(badgeY + window.scrollY),
+        },
+      };
+
+  const width = Math.max(1, rect.width);
+  const height = Math.max(1, rect.height);
+  const normalizePoint = (pt: { x: number; y: number }): NormalizedPoint => ({
+    x: clampRange((pt.x - rect.left) / width, -20, 20, 0),
+    y: clampRange((pt.y - rect.top) / height, -20, 20, 0),
+  });
+
+  const normalizedStart = normalizePoint(startViewport);
+  const normalizedEnd = normalizePoint(endViewport);
+  const normalizedPoints = simplifiedPoints ? simplifiedPoints.map(normalizePoint) : undefined;
+
+  const rawDrawing: AnchorDrawing = {
+    shape,
+    color,
+    strokeWidth,
+    start: normalizedStart,
+    end: normalizedEnd,
+    ...(normalizedPoints ? { points: normalizedPoints } : {}),
+  };
+
+  anchor.drawing = sanitizeDrawing(rawDrawing) ?? rawDrawing;
+
+  return { anchor, element };
 }
 
 function computeNormalizedRegion(
@@ -681,36 +1028,9 @@ export async function createElementAnchor(
   regionRect?: { left: number; top: number; width: number; height: number }
 ): Promise<ElementAnchor> {
   const rect = element.getBoundingClientRect();
-  const offsetX = rect.width > 0 ? clamp01((clientX - rect.left) / rect.width) : 0.5;
-  const offsetY = rect.height > 0 ? clamp01((clientY - rect.top) / rect.height) : 0.5;
-
-  const testIdObj = getTestIdAttr(element);
-  const stableId = element.id && isStableId(element.id) ? element.id : undefined;
-  const role = getImplicitRole(element);
-  const ariaLabel = getAccessibleLabel(element);
-  const textSnippet = getNormalizedTextSnippet(element, 80, true);
+  const anchor = buildBaseElementAnchor(element, clientX, clientY);
   const { reactComponent, debugSource } = await queryReactComponentStack(element);
 
-  const anchor: ElementAnchor = {
-    route: getCurrentRoute(),
-    cssSelector: buildResilientCssSelector(element),
-    xpath: buildXPath(element),
-    tagName: element.tagName.toLowerCase(),
-    offsetRatio: {
-      x: offsetX,
-      y: offsetY,
-    },
-    pageFallback: {
-      x: Math.round(clientX + window.scrollX),
-      y: Math.round(clientY + window.scrollY),
-    },
-  };
-
-  if (testIdObj) anchor.testId = testIdObj.value;
-  if (stableId) anchor.id = stableId;
-  if (role) anchor.role = role;
-  if (ariaLabel) anchor.ariaLabel = ariaLabel;
-  if (textSnippet) anchor.textSnippet = textSnippet;
   if (reactComponent) anchor.reactComponent = reactComponent;
   if (debugSource) anchor.debugSource = debugSource;
   if (regionRect) anchor.region = computeNormalizedRegion(rect, regionRect);
@@ -750,8 +1070,33 @@ function buildResolved(
   status: 'exact' | 'fuzzy',
   score: number,
   offsetRatio: { x: number; y: number },
-  region?: AnchorRegion
+  region?: AnchorRegion,
+  drawing?: AnchorDrawing
 ): ResolvedAnchor {
+  if (drawing) {
+    const drawingGeometry = projectDrawingToViewport(drawing, rect);
+    const regionRect = region
+      ? {
+          x: rect.left + region.x * rect.width,
+          y: rect.top + region.y * rect.height,
+          width: region.width * rect.width,
+          height: region.height * rect.height,
+        }
+      : null;
+    return {
+      element,
+      status,
+      score,
+      rect,
+      pinPoint: {
+        x: drawingGeometry.badge.x,
+        y: drawingGeometry.badge.y,
+      },
+      regionRect,
+      drawingGeometry,
+    };
+  }
+
   if (region) {
     const regionRect = {
       x: rect.left + region.x * rect.width,
@@ -808,7 +1153,8 @@ export function projectResolvedElement(
     status,
     score,
     anchor.offsetRatio,
-    anchor.region
+    anchor.region,
+    anchor.drawing
   );
 }
 
@@ -865,7 +1211,8 @@ export function resolveElementAnchor(
             'exact',
             1.0,
             anchor.offsetRatio,
-            anchor.region
+            anchor.region,
+            anchor.drawing
           );
         }
       }
@@ -880,7 +1227,15 @@ export function resolveElementAnchor(
     if (el) {
       const rect = getVisibleRect(el);
       if (rect) {
-        return buildResolved(el, rect, 'exact', 0.98, anchor.offsetRatio, anchor.region);
+        return buildResolved(
+          el,
+          rect,
+          'exact',
+          0.98,
+          anchor.offsetRatio,
+          anchor.region,
+          anchor.drawing
+        );
       }
     }
   }
@@ -900,7 +1255,8 @@ export function resolveElementAnchor(
             'exact',
             0.92,
             anchor.offsetRatio,
-            anchor.region
+            anchor.region,
+            anchor.drawing
           );
         }
       }
@@ -932,7 +1288,8 @@ export function resolveElementAnchor(
               'fuzzy',
               0.85,
               anchor.offsetRatio,
-              anchor.region
+              anchor.region,
+              anchor.drawing
             );
           }
         }
@@ -963,7 +1320,8 @@ export function resolveElementAnchor(
           'fuzzy',
           0.85,
           anchor.offsetRatio,
-          anchor.region
+          anchor.region,
+          anchor.drawing
         );
       }
     }
@@ -989,7 +1347,8 @@ export function resolveElementAnchor(
             'fuzzy',
             0.80,
             anchor.offsetRatio,
-            anchor.region
+            anchor.region,
+            anchor.drawing
           );
         }
       }
@@ -1029,7 +1388,8 @@ export function resolveElementAnchor(
         'fuzzy',
         0.72,
         anchor.offsetRatio,
-        anchor.region
+        anchor.region,
+        anchor.drawing
       );
     }
   }

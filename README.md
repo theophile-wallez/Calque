@@ -9,6 +9,7 @@ Calque (`theophile-wallez/calque`) is a Chromium (MV3) extension that lets desig
 - **GitHub-as-a-DB (Zero Infra):** Each pin thread is stored as a single readable GitHub PR comment (`<!-- calque:v1 ... -->`). Replies and status updates `PATCH` the comment by default and automatically fall back to lightweight `<!-- calque:reply-to:<pinId> -->` / `<!-- calque:status-for:<pinId> -->` comments on HTTP `403` (for collaborators without repo Write permission). Conditional `If-None-Match` (`ETag`) polling returns `304 Not Modified` when unchanged (0 rate-limit cost). Legacy `pinpr:v1` markers remain backwards-compatible.
 - **GitHub Device Flow & PAT Auth:** Sign in with an 8-character GitHub Device Flow code (zero PAT needed for designers) or paste a fine-grained PAT (`Pull requests: Read and write`).
 - **Figma-style Pins, Regions & Deep Links:** Circular avatar markers with `+N` reply count pills, click-to-pin OR click-and-drag to highlight an entire **area/region**, plus 1-click `#calque=<id>` deep links that auto-navigate, replay steps, and open the pin.
+- **Drawing Annotations (`A`):** Sketch directly on the live preview with rectangles, ellipses, arrows, lines, and freehand strokes — complete with custom colors and stroke widths — with every clickable shape linked directly to a comment thread.
 - **3-State Validation Lifecycle (`Open` → `Fixed · to verify` → `Resolved`):** Engineers mark pins `Fixed` (attaching the commit SHA) so designers see a dedicated **To verify** tab on their next visit.
 - **Sonner-Style Notifications & Subtle Sound Chimes:** Stacked interactive toasts + optional Web Audio chime whenever a collaborator posts a new pin, reply, or status update.
 - **Multi-Signal DOM Anchoring + IDE `file:line`:** Combines `data-testid`, stable `id`, CSS selector, XPath, `aria-label` + `role`, text snippet, React Fiber component hierarchy (`__reactFiber$`), and `_debugSource` clickable IDE links (`Cursor` / `VS Code` / `Zed`).
@@ -58,6 +59,7 @@ Open `http://localhost:4173` — the playground includes:
 | Shortcut | Action |
 |---|---|
 | `C` | Toggle Pin placement mode |
+| `A` | Toggle Drawing Annotations mode (rectangle, ellipse, arrow, line, freehand) |
 | `Alt+F` | Freeze open dropdowns, popovers, and hover states |
 | `S` / `Shift+S` | Toggle Slow-Motion (`0.25×`) / cycle `0.5× · 0.25× · 0.1× · 1×` |
 | `R` | Start / stop Motion & Frame-Drop recording (up to 10 s) |

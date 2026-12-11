@@ -33,28 +33,39 @@ export const PINPR_STYLES = /* css */ `
 
 :host,
 .pinpr-root {
-  --pinpr-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --pinpr-ease-out: var(--ease-out);
   --pinpr-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
   --pinpr-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 
-  --pinpr-bg: rgba(14, 15, 20, 0.90);
-  --pinpr-bg-solid: #0f1016;
-  --pinpr-surface: #151720;
-  --pinpr-surface-elevated: #1b1e2a;
-  --pinpr-surface-2: #1b1e2a;
-  --pinpr-surface-hover: rgba(255, 255, 255, 0.065);
-  --pinpr-border: rgba(255, 255, 255, 0.085);
-  --pinpr-border-strong: rgba(255, 255, 255, 0.15);
-  --pinpr-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --bg-surface: rgba(17, 17, 17, 0.94);
+  --bg-card: #111111;
+  --bg-elevated: #181818;
+  --bg-input: #0a0a0a;
+  --border-subtle: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f5f5f5;
+  --text-secondary: #a3a3a3;
+  --text-muted: #818181;
 
-  --pinpr-shadow-floating: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 18px 44px -10px rgba(0, 0, 0, 0.72), 0 4px 12px -2px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --pinpr-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 24px 60px -12px rgba(0, 0, 0, 0.78), 0 6px 18px -4px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  --pinpr-shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 6px 18px -4px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --pinpr-bg: var(--bg-surface);
+  --pinpr-bg-solid: var(--bg-card);
+  --pinpr-surface: #141414;
+  --pinpr-surface-elevated: var(--bg-elevated);
+  --pinpr-surface-2: #191919;
+  --pinpr-surface-hover: rgba(255, 255, 255, 0.06);
+  --pinpr-border: var(--border-subtle);
+  --pinpr-border-strong: var(--border-strong);
+  --pinpr-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+
+  --pinpr-shadow-floating: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 12px 32px -8px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.4);
+  --pinpr-shadow-card: 0 0 0 1px rgba(255, 255, 255, 0.07), 0 16px 40px -10px rgba(0, 0, 0, 0.7), 0 4px 12px -2px rgba(0, 0, 0, 0.45);
+  --pinpr-shadow-sm: 0 0 0 1px rgba(255, 255, 255, 0.06), 0 4px 12px -2px rgba(0, 0, 0, 0.5);
   --pinpr-shadow-lg: var(--pinpr-shadow-card);
 
-  --pinpr-text: #f4f5f8;
-  --pinpr-text-muted: #9ca3af;
-  --pinpr-text-subtle: #8b93a5;
+  --pinpr-text: var(--text-primary);
+  --pinpr-text-muted: var(--text-secondary);
+  --pinpr-text-subtle: var(--text-muted);
   --pinpr-accent: #FA520F;
   --pinpr-accent-hover: #FF6B2C;
   --pinpr-accent-soft: rgba(250, 82, 15, 0.16);
@@ -429,15 +440,27 @@ export const PINPR_STYLES = /* css */ `
 }
 
 .pinpr-pin-marker--active {
-  box-shadow: 0 6px 22px rgba(250, 82, 15, 0.52), 0 0 0 3px rgba(250, 82, 15, 0.3);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2.5px rgba(250, 82, 15, 0.4);
 }
 
 .pinpr-pin-marker--fixed.pinpr-pin-marker--active {
-  box-shadow: 0 6px 22px rgba(168, 85, 247, 0.52), 0 0 0 3px rgba(168, 85, 247, 0.3);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2.5px rgba(168, 85, 247, 0.4);
 }
 
 .pinpr-pin-marker--resolved.pinpr-pin-marker--active {
-  box-shadow: 0 6px 22px rgba(16, 185, 129, 0.48), 0 0 0 3px rgba(16, 185, 129, 0.28);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 2.5px rgba(16, 185, 129, 0.36);
+}
+
+.calque-pin-draw-dot {
+  position: absolute;
+  bottom: -4px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--bg-card);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
 }
 
 .pinpr-pin-avatar-wrap {
@@ -775,33 +798,33 @@ export const PINPR_STYLES = /* css */ `
   z-index: 0;
   pointer-events: none;
   background: var(--pinpr-accent);
-  box-shadow: 0 2px 12px rgba(250, 82, 15, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .pinpr-tool-active-bg--accent {
   background: var(--pinpr-accent);
-  box-shadow: 0 2px 12px rgba(250, 82, 15, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
 .pinpr-tool-active-bg--sky {
-  background: rgba(56, 189, 248, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.42), 0 2px 12px rgba(56, 189, 248, 0.16), inset 0 1px 0 rgba(186, 230, 253, 0.14);
+  background: rgba(56, 189, 248, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.38);
 }
 
 .pinpr-tool-active-bg--recording {
-  background: rgba(239, 68, 68, 0.22);
-  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.48), 0 2px 12px rgba(239, 68, 68, 0.22), inset 0 1px 0 rgba(254, 202, 202, 0.12);
+  background: rgba(239, 68, 68, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.44);
 }
 
 .pinpr-tool-active-bg--emerald {
-  background: rgba(16, 185, 129, 0.2);
-  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.46), 0 2px 12px rgba(16, 185, 129, 0.2), inset 0 1px 0 rgba(167, 243, 208, 0.14);
+  background: rgba(16, 185, 129, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.4);
 }
 
 .pinpr-tool-btn--active {
   background: var(--pinpr-accent);
   color: #ffffff;
-  box-shadow: 0 2px 10px rgba(250, 82, 15, 0.4);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
 }
 
 .pinpr-tool-btn--sky {
@@ -924,7 +947,7 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-tooltip-pop {
   padding: 5px 8px;
   border-radius: 7px;
-  background: rgba(11, 12, 16, 0.96);
+  background: rgba(10, 10, 10, 0.96);
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--pinpr-border-strong);
@@ -948,7 +971,7 @@ export const PINPR_STYLES = /* css */ `
   transform: translateX(-50%) translateY(4px);
   padding: 5px 8px;
   border-radius: 7px;
-  background: rgba(11, 12, 16, 0.96);
+  background: rgba(10, 10, 10, 0.96);
   border: 1px solid var(--pinpr-border-strong);
   box-shadow: var(--pinpr-shadow-sm);
   color: var(--pinpr-text);
@@ -1368,7 +1391,7 @@ export const PINPR_STYLES = /* css */ `
   resize: vertical;
   padding: 10px 11px;
   border-radius: 9px;
-  background: var(--pinpr-surface);
+  background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   color: var(--pinpr-text);
   font-size: 13px;
@@ -1391,7 +1414,7 @@ export const PINPR_STYLES = /* css */ `
   height: 32px;
   padding: 0 10px;
   border-radius: 8px;
-  background: var(--pinpr-surface);
+  background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   color: var(--pinpr-text);
   font-size: 12.5px;
@@ -1778,7 +1801,7 @@ export const PINPR_STYLES = /* css */ `
   position: relative;
   width: 100%;
   border-radius: 7px;
-  background: radial-gradient(circle at 50% 0%, rgba(56, 189, 248, 0.07), transparent 70%), #0a0b0f;
+  background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   overflow: hidden;
 }
@@ -2074,7 +2097,7 @@ export const PINPR_STYLES = /* css */ `
   position: fixed;
   inset: 0;
   z-index: 2147483644;
-  background: rgba(5, 6, 10, 0.34);
+  background: rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
   pointer-events: auto;
@@ -2398,7 +2421,7 @@ export const PINPR_STYLES = /* css */ `
   gap: 10px;
   padding: 11px 12px;
   border-radius: 12px;
-  background: rgba(15, 16, 22, 0.94);
+  background: rgba(17, 17, 17, 0.95);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid var(--pinpr-border-strong);
@@ -2599,9 +2622,9 @@ export const PINPR_STYLES = /* css */ `
   height: 20px;
   padding: 0 7px;
   border-radius: 5px;
-  background: rgba(13, 15, 21, 0.94);
+  background: var(--bg-surface);
   border: 1px solid rgba(245, 158, 11, 0.55);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
   color: #fef3c7;
   font-family: var(--pinpr-font-mono);
   font-size: 10px;
@@ -3295,7 +3318,7 @@ export const PINPR_STYLES = /* css */ `
   max-height: 210px;
   overflow: auto;
   border-radius: 8px;
-  background: #0a0b10;
+  background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   font-family: var(--pinpr-font-mono);
   font-size: 10.5px;
@@ -3336,7 +3359,7 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-impact-diff-empty {
   padding: 10px;
   border-radius: 8px;
-  background: #0a0b10;
+  background: var(--bg-input);
   border: 1px solid var(--pinpr-border);
   color: var(--pinpr-text-subtle);
   font-size: 11px;
@@ -3353,6 +3376,213 @@ export const PINPR_STYLES = /* css */ `
 
 .pinpr-impact-diff-link {
   text-decoration: none;
+}
+
+/* ==================== Drawing Annotations Overlay & Controls ==================== */
+
+.calque-drawings-svg {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 1;
+  overflow: visible;
+}
+
+.calque-drawing-group {
+  transition: opacity 150ms var(--ease-out);
+}
+
+.calque-drawing-hit {
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.calque-drawing-hit--fill {
+  pointer-events: all;
+  cursor: pointer;
+}
+
+.calque-draw-subbar-anchor {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 15;
+}
+
+.calque-draw-subbar-anchor--below {
+  top: calc(100% + 10px);
+  bottom: auto;
+}
+
+.calque-draw-subbar {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 7px;
+  border-radius: 9999px;
+  background: var(--bg-surface);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--pinpr-shadow-floating);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.calque-draw-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.calque-draw-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 3px;
+}
+
+.calque-draw-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+.calque-shape-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--text-secondary);
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-shape-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-shape-btn:hover {
+    background: var(--pinpr-surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+.calque-shape-btn--active {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.calque-swatch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
+  transition: transform 130ms var(--ease-out), box-shadow 130ms var(--ease-out), border-color 130ms var(--ease-out);
+}
+
+.calque-swatch:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-swatch:hover {
+    transform: scale(1.12);
+  }
+}
+
+.calque-swatch--active {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--bg-card), 0 0 0 3.5px #ffffff;
+}
+
+.calque-stroke-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 120ms var(--ease-out);
+}
+
+.calque-stroke-btn:active {
+  transform: scale(0.97);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-stroke-btn:hover {
+    background: var(--pinpr-surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+.calque-stroke-btn--active {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.calque-stroke-bar {
+  display: block;
+  width: 13px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.calque-drawing-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.calque-drawing-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+
+.calque-drawing-bar-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+}
+
+.calque-drawing-bar-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 /* ==================== Error Boundary Fallback ==================== */

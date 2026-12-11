@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  ArrowUpRight,
+  Circle,
   Crosshair,
   Eye,
   EyeOff,
@@ -11,18 +13,29 @@ import {
   GripVertical,
   Inbox,
   MapPinPlus,
+  Minus,
+  Pencil,
   Snowflake,
+  Square,
   UserRound,
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import type { PrRef, SyncState } from '../../shared/types';
+import {
+  DRAW_COLORS,
+  type DrawShapeKind,
+  type PrRef,
+  type SyncState,
+} from '../../shared/types';
 import type { SlowMoRate } from '../main-world';
 
-export type OverlayMode = 'idle' | 'pin' | 'inspect' | 'recording' | 'impact';
+export type OverlayMode = 'idle' | 'pin' | 'draw' | 'inspect' | 'recording' | 'impact';
 
 export interface ToolbarProps {
   mode: OverlayMode;
+  drawShape: DrawShapeKind;
+  drawColor: string;
+  drawStrokeWidth: number;
   frozen: boolean;
   timeScale: SlowMoRate;
   inboxOpen: boolean;
@@ -35,6 +48,10 @@ export interface ToolbarProps {
   syncStatus: SyncState['status'];
   demoPersona: 'Designer' | 'Developer';
   onTogglePinMode: () => void;
+  onToggleDrawMode: () => void;
+  onSelectDrawShape: (shape: DrawShapeKind) => void;
+  onSelectDrawColor: (color: string) => void;
+  onSelectDrawStrokeWidth: (width: number) => void;
   onToggleFreeze: () => void;
   onToggleSlowMo: () => void;
   onToggleRecordMotion: () => void;
@@ -47,8 +64,33 @@ export interface ToolbarProps {
   onToggleDemoPersona: () => void;
 }
 
-type ActivePillTool = 'pin' | 'inspect' | 'recording' | 'impact';
+type ActivePillTool = 'pin' | 'draw' | 'inspect' | 'recording' | 'impact';
 type ToolTipId = ActivePillTool | 'freeze' | 'slowmo' | 'inbox' | 'visibility' | 'sound' | 'pr' | 'persona';
+
+const DRAW_SHAPES: Array<{
+  id: DrawShapeKind;
+  label: string;
+  title: string;
+  icon: React.ReactNode;
+}> = [
+  { id: 'rect', label: 'Rectangle', title: 'Rectangle (Shift for square)', icon: <Square size={14} /> },
+  { id: 'ellipse', label: 'Ellipse', title: 'Ellipse (Shift for circle)', icon: <Circle size={14} /> },
+  { id: 'arrow', label: 'Arrow', title: 'Arrow (Shift to snap 15°)', icon: <ArrowUpRight size={15} /> },
+  { id: 'line', label: 'Line', title: 'Line (Shift to snap 15°)', icon: <Minus size={15} /> },
+  { id: 'freehand', label: 'Freehand', title: 'Freehand pen', icon: <Pencil size={13} /> },
+];
+
+const DRAW_STROKE_WIDTHS: Array<{ value: number; label: string }> = [
+  { value: 2, label: 'Thin stroke (2px)' },
+  { value: 3, label: 'Medium stroke (3px)' },
+  { value: 5, label: 'Thick stroke (5px)' },
+];
+
+function activeStrokeOption(width: number): number {
+  if (width < 2.5) return 2;
+  if (width <= 4) return 3;
+  return 5;
+}
 
 const TOOLTIP_OPEN_DELAY_MS = 360;
 const TOOLTIP_COOLDOWN_MS = 250;
@@ -59,6 +101,9 @@ const TAP_TRANSITION = { duration: 0.12, ease: EASE_OUT };
 
 export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   mode,
+  drawShape,
+  drawColor,
+  drawStrokeWidth,
   frozen,
   timeScale,
   inboxOpen,
@@ -71,6 +116,10 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   syncStatus,
   demoPersona,
   onTogglePinMode,
+  onToggleDrawMode,
+  onSelectDrawShape,
+  onSelectDrawColor,
+  onSelectDrawStrokeWidth,
   onToggleFreeze,
   onToggleSlowMo,
   onToggleRecordMotion,
@@ -234,6 +283,8 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
     : { left: '50%', bottom: 16, transform: 'translateX(-50%)' };
 
   const tooltipBelow = Boolean(pos && pos.y < 56);
+  const subbarBelow = Boolean(pos && pos.y < 104);
+  const selectedStrokeOpt = activeStrokeOption(drawStrokeWidth);
 
   const prLabel = pr
     ? pr.isDemo
@@ -245,17 +296,19 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
   const isSlowMo = timeScale !== 1;
 
-  // Shared layoutId is strictly scoped to the 4 mutually exclusive overlay modes
+  // Shared layoutId is strictly scoped to the mutually exclusive overlay modes
   const activeModeTool: ActivePillTool | null =
     mode === 'recording'
       ? 'recording'
       : mode === 'pin'
         ? 'pin'
-        : mode === 'inspect'
-          ? 'inspect'
-          : mode === 'impact'
-            ? 'impact'
-            : null;
+        : mode === 'draw'
+          ? 'draw'
+          : mode === 'inspect'
+            ? 'inspect'
+            : mode === 'impact'
+              ? 'impact'
+              : null;
 
   const renderModeActivePill = (
     tool: ActivePillTool,
@@ -347,6 +400,102 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
   return (
     <div className="pinpr-toolbar-shell" style={shellStyle}>
+      {/* Animated Draw Sub-Bar floating cleanly above the toolbar when Draw mode is active */}
+      <AnimatePresence>
+        {mode === 'draw' && (
+          <div
+            className={`calque-draw-subbar-anchor${
+              subbarBelow ? ' calque-draw-subbar-anchor--below' : ''
+            }`}
+          >
+            <motion.div
+              key="calque-draw-subbar"
+              className="calque-draw-subbar"
+              role="toolbar"
+              aria-label="Drawing annotation tools"
+              initial={{ opacity: 0, scale: 0.96, y: subbarBelow ? -6 : 6 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{
+                opacity: 0,
+                scale: 0.96,
+                y: subbarBelow ? -4 : 4,
+                transition: { duration: 0.13, ease: EASE_OUT },
+              }}
+              transition={{ duration: 0.18, ease: EASE_OUT }}
+              style={{ transformOrigin: subbarBelow ? 'top center' : 'bottom center' }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* 5 Shape Selector Buttons */}
+              <div className="calque-draw-group" role="group" aria-label="Shape">
+                {DRAW_SHAPES.map((item) => {
+                  const active = drawShape === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={`calque-shape-btn ${active ? 'calque-shape-btn--active' : ''}`}
+                      onClick={() => onSelectDrawShape(item.id)}
+                      aria-label={item.label}
+                      aria-pressed={active}
+                      title={item.title}
+                    >
+                      {item.icon}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="calque-draw-sep" />
+
+              {/* 7 Color Swatches */}
+              <div className="calque-draw-swatches" role="group" aria-label="Stroke color">
+                {DRAW_COLORS.map((c) => {
+                  const active = drawColor.toLowerCase() === c.hex.toLowerCase();
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className={`calque-swatch ${active ? 'calque-swatch--active' : ''}`}
+                      style={{ backgroundColor: c.hex }}
+                      onClick={() => onSelectDrawColor(c.hex)}
+                      aria-label={c.label}
+                      aria-pressed={active}
+                      title={c.label}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="calque-draw-sep" />
+
+              {/* 3 Stroke Width Buttons */}
+              <div className="calque-draw-group" role="group" aria-label="Stroke width">
+                {DRAW_STROKE_WIDTHS.map((sw) => {
+                  const active = selectedStrokeOpt === sw.value;
+                  return (
+                    <button
+                      key={sw.value}
+                      type="button"
+                      className={`calque-stroke-btn ${active ? 'calque-stroke-btn--active' : ''}`}
+                      onClick={() => onSelectDrawStrokeWidth(sw.value)}
+                      aria-label={sw.label}
+                      aria-pressed={active}
+                      title={sw.label}
+                    >
+                      <span
+                        className="calque-stroke-bar"
+                        style={{ height: sw.value }}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
       <motion.div
         ref={barRef}
         className={`pinpr-toolbar ${dragging ? 'pinpr-toolbar--dragging' : ''}`}
@@ -389,6 +538,29 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
             <MapPinPlus size={15} />
           </span>
           {renderTooltip('pin', 'Pin element', 'C')}
+        </motion.button>
+
+        {/* Draw Mode (A) */}
+        <motion.button
+          type="button"
+          className={`pinpr-tool-btn ${
+            mode === 'draw' ? 'pinpr-tool-btn--active pinpr-tool-btn--has-pill' : ''
+          }`}
+          whileTap={{ scale: 0.94 }}
+          transition={TAP_TRANSITION}
+          onClick={onToggleDrawMode}
+          onMouseEnter={() => handleToolEnter('draw')}
+          onMouseLeave={() => handleToolLeave('draw')}
+          onFocus={() => handleToolEnter('draw')}
+          onBlur={() => handleToolLeave('draw')}
+          aria-label="Draw annotation (A)"
+          aria-pressed={mode === 'draw'}
+        >
+          {renderModeActivePill('draw', 'accent')}
+          <span className="pinpr-tool-btn-inner">
+            <Pencil size={15} />
+          </span>
+          {renderTooltip('draw', 'Draw', 'A')}
         </motion.button>
 
         {/* Freeze UI (Alt+F) */}

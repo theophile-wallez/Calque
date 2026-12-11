@@ -2,8 +2,10 @@ import { compressJson, decompressJson } from './compression';
 import type {
   ActionStep,
   ActionStepType,
+  AnchorDrawing,
   AnchorRegion,
   DebugSourceInfo,
+  DrawShapeKind,
   ElementAnchor,
   ElementStyleSnapshot,
   IdeScheme,
@@ -11,6 +13,7 @@ import type {
   MotionBoxSample,
   MotionClip,
   MotionPointerSample,
+  NormalizedPoint,
   PinCategory,
   PinContext,
   PinReply,
@@ -23,16 +26,19 @@ export const CALQUE_MARKER_START = '<!-- calque:v1';
 export const CALQUE_MARKER_END = '-->';
 export const CALQUE_REPLY_MARKER_PREFIX = '<!-- calque:reply-to:';
 export const CALQUE_STATUS_MARKER_PREFIX = '<!-- calque:status-for:';
+export const CALQUE_DRAWING_MARKER_PREFIX = '<!-- calque:drawing-for:';
 
 export const PINPR_MARKER_START = CALQUE_MARKER_START;
 export const PINPR_MARKER_END = CALQUE_MARKER_END;
 export const PINPR_REPLY_MARKER_PREFIX = CALQUE_REPLY_MARKER_PREFIX;
 export const PINPR_STATUS_MARKER_PREFIX = CALQUE_STATUS_MARKER_PREFIX;
+export const PINPR_DRAWING_MARKER_PREFIX = CALQUE_DRAWING_MARKER_PREFIX;
 export const MAX_GITHUB_COMMENT_LENGTH = 65_000;
 
 const PARENT_MARKERS = [CALQUE_MARKER_START, '<!-- pinpr:v1'] as const;
 const REPLY_MARKER_PREFIXES = [CALQUE_REPLY_MARKER_PREFIX, '<!-- pinpr:reply-to:'] as const;
 const STATUS_MARKER_PREFIXES = [CALQUE_STATUS_MARKER_PREFIX, '<!-- pinpr:status-for:'] as const;
+const DRAWING_MARKER_PREFIXES = [CALQUE_DRAWING_MARKER_PREFIX, '<!-- pinpr:drawing-for:'] as const;
 
 function findLastMarker(
   markdown: string,
@@ -59,6 +65,13 @@ export interface PinStatusFallbackPatch {
   linearIssue?: LinearIssueLink;
 }
 
+export interface DrawingFallbackUpdate {
+  pinId: string;
+  drawing: AnchorDrawing;
+  actor: string;
+  updatedAt: string;
+}
+
 const CATEGORY_LABELS: Record<PinCategory, string> = {
   design: 'Design',
   motion: 'Motion',
@@ -67,9 +80,22 @@ const CATEGORY_LABELS: Record<PinCategory, string> = {
   question: 'Question',
 };
 
+const DRAW_SHAPE_LABELS: Record<DrawShapeKind, string> = {
+  rect: 'Rectangle',
+  ellipse: 'Ellipse',
+  arrow: 'Arrow',
+  line: 'Line',
+  freehand: 'Freehand',
+};
+
 const VALID_CATEGORIES = new Set<PinCategory>(['design', 'motion', 'copy', 'bug', 'question']);
 const VALID_STATUSES = new Set<PinStatus>(['open', 'fixed', 'resolved']);
 const VALID_ACTION_STEP_TYPES = new Set<ActionStepType>(['click', 'keydown', 'input', 'navigate']);
+const VALID_DRAW_SHAPES = new Set<DrawShapeKind>(['rect', 'ellipse', 'arrow', 'line', 'freehand']);
+const DRAW_HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const DEFAULT_DRAW_COLOR = '#FA520F';
+const DEFAULT_DRAW_STROKE_WIDTH = 2.5;
+const MAX_DRAW_POINTS = 80;
 const MAX_LINEAR_PREFILL_URL_LENGTH = 1780;
 
 /**
@@ -228,6 +254,12 @@ function buildVisibleMarkdown(pin: PinThread, opts: VisibleMarkdownOptions): str
       : rawBody;
   if (visibleBody.length > 0 || opts.maxBodyChars > 0) {
     sections.push(visibleBody);
+  }
+
+  if (pin.anchor.drawing) {
+    const shapeLabel = DRAW_SHAPE_LABELS[pin.anchor.drawing.shape] ?? 'Drawing';
+    const safeColor = escapeInlineCode(pin.anchor.drawing.color);
+    sections.push(`**Drawing:** ${shapeLabel} (\`${safeColor}\`)`);
   }
 
   if (opts.includeReplaySteps && pin.replaySteps && pin.replaySteps.length > 0) {
@@ -521,6 +553,79 @@ function sanitizeAnchorRegion(value: unknown): AnchorRegion | undefined {
   return { x, y, width, height };
 }
 
+function sanitizeNormalizedPoint(value: unknown): NormalizedPoint | null {
+  if (!isRecord(value)) return null;
+  const { x, y } = value;
+  if (!isFiniteNumber(x) || !isFiniteNumber(y)) {
+    return null;
+  }
+  const rx = Math.round(Math.max(-20, Math.min(20, x)) * 10000) / 10000;
+  const ry = Math.round(Math.max(-20, Math.min(20, y)) * 10000) / 10000;
+  return {
+    x: rx === 0 ? 0 : rx,
+    y: ry === 0 ? 0 : ry,
+  };
+}
+
+/**
+ * Validates and normalizes an untrusted `AnchorDrawing` payload.
+ * Returns `undefined` if `shape`, `start`, or `end` are missing/invalid.
+ */
+export function sanitizeDrawing(raw: unknown): AnchorDrawing | undefined {
+  if (!isRecord(raw)) return undefined;
+
+  const rawShape = raw['shape'];
+  if (typeof rawShape !== 'string' || !VALID_DRAW_SHAPES.has(rawShape as DrawShapeKind)) {
+    return undefined;
+  }
+  const shape = rawShape as DrawShapeKind;
+
+  const start = sanitizeNormalizedPoint(raw['start']);
+  const end = sanitizeNormalizedPoint(raw['end']);
+  if (!start || !end) {
+    return undefined;
+  }
+
+  const rawColor = raw['color'];
+  const color =
+    typeof rawColor === 'string' && DRAW_HEX_COLOR_RE.test(rawColor.trim())
+      ? rawColor.trim().toUpperCase()
+      : DEFAULT_DRAW_COLOR;
+
+  const rawStrokeWidth = raw['strokeWidth'];
+  const strokeWidth = isFiniteNumber(rawStrokeWidth)
+    ? Math.round(Math.max(1, Math.min(8, rawStrokeWidth)) * 10) / 10
+    : DEFAULT_DRAW_STROKE_WIDTH;
+
+  const drawing: AnchorDrawing = {
+    shape,
+    color,
+    strokeWidth,
+    start,
+    end,
+  };
+
+  if (Array.isArray(raw['points'])) {
+    const validPoints: NormalizedPoint[] = [];
+    for (const item of raw['points']) {
+      if (validPoints.length >= MAX_DRAW_POINTS) break;
+      const pt = sanitizeNormalizedPoint(item);
+      if (pt) {
+        validPoints.push(pt);
+      }
+    }
+    if (shape === 'freehand') {
+      drawing.points = validPoints.length >= 2 ? validPoints : [start, end];
+    } else if (validPoints.length > 0) {
+      drawing.points = validPoints;
+    }
+  } else if (shape === 'freehand') {
+    drawing.points = [start, end];
+  }
+
+  return drawing;
+}
+
 function sanitizeAnchor(value: unknown): ElementAnchor | null {
   if (!isRecord(value)) return null;
   const offset = value['offsetRatio'];
@@ -559,6 +664,11 @@ function sanitizeAnchor(value: unknown): ElementAnchor | null {
   const region = sanitizeAnchorRegion(value['region']);
   if (region) {
     anchor.region = region;
+  }
+
+  const drawing = sanitizeDrawing(value['drawing']);
+  if (drawing) {
+    anchor.drawing = drawing;
   }
 
   const pageFallback = value['pageFallback'];
@@ -1067,6 +1177,105 @@ export function serializeStatusFallbackComment(patch: PinStatusFallbackPatch): s
 }
 
 /**
+ * Serializes a standalone fallback drawing update comment for collaborators
+ * who cannot PATCH another author's Calque parent comment (HTTP 403).
+ */
+export function serializeDrawingFallbackComment(update: DrawingFallbackUpdate): string {
+  const safePinId = sanitizeMarkerToken(update.pinId);
+  const safeActor = sanitizeHtmlCommentBoundaries(update.actor);
+  const cleanDrawing = sanitizeDrawing(update.drawing) ?? update.drawing;
+  const shapeLabel = DRAW_SHAPE_LABELS[cleanDrawing.shape] ?? cleanDrawing.shape;
+  const safeColor = escapeInlineCode(cleanDrawing.color);
+
+  const normalizedUpdate: DrawingFallbackUpdate = {
+    pinId: safePinId,
+    drawing: cleanDrawing,
+    actor: update.actor,
+    updatedAt: update.updatedAt,
+  };
+
+  const encodedJson = escapeJsonForHtmlComment(JSON.stringify(normalizedUpdate));
+  return [
+    `> Updated drawing annotation on Calque thread \`${escapeInlineCode(safePinId)}\` · **${shapeLabel}** (\`${safeColor}\`) by **@${safeActor}**`,
+    `${CALQUE_DRAWING_MARKER_PREFIX}${safePinId}\n${encodedJson}\n${CALQUE_MARKER_END}`,
+  ].join('\n\n');
+}
+
+/**
+ * Parses a standalone drawing update fallback comment.
+ * Accepts both `<!-- calque:drawing-for:` and legacy `<!-- pinpr:drawing-for:` markers.
+ */
+export function parseDrawingFallbackComment(
+  rawBody: string,
+  meta?: { author?: string }
+): DrawingFallbackUpdate | null {
+  if (!rawBody) {
+    return null;
+  }
+
+  const match = findLastMarker(rawBody, DRAWING_MARKER_PREFIXES);
+  if (!match) {
+    return null;
+  }
+
+  const afterPrefix = match.index + match.length;
+  const endIdx = rawBody.indexOf(CALQUE_MARKER_END, afterPrefix);
+  if (endIdx === -1) {
+    return null;
+  }
+
+  const block = rawBody.slice(afterPrefix, endIdx);
+  const newlineIdx = block.search(/\r?\n/);
+  if (newlineIdx === -1) {
+    return null;
+  }
+
+  const headerPinId = block.slice(0, newlineIdx).trim();
+  const rawJson = block.slice(newlineIdx).trim();
+  if (!rawJson) {
+    return null;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    return null;
+  }
+
+  if (!isRecord(parsed)) {
+    return null;
+  }
+
+  const pinId =
+    typeof parsed['pinId'] === 'string' && parsed['pinId'].trim().length > 0
+      ? parsed['pinId'].trim()
+      : headerPinId;
+  const metaAuthor =
+    typeof meta?.author === 'string' && meta.author.trim().length > 0
+      ? meta.author.trim()
+      : undefined;
+  const payloadActor =
+    typeof parsed['actor'] === 'string' && parsed['actor'].trim().length > 0
+      ? parsed['actor'].trim()
+      : undefined;
+  const actor = metaAuthor ?? payloadActor;
+  const updatedAt = parsed['updatedAt'];
+  const drawing = sanitizeDrawing(parsed['drawing']);
+
+  if (!pinId || !actor || typeof updatedAt !== 'string' || updatedAt.length === 0 || !drawing) {
+    return null;
+  }
+
+  return {
+    pinId,
+    drawing,
+    actor,
+    updatedAt,
+  };
+}
+
+/**
  * Parses a fallback reply or status/metadata patch comment.
  * Supports both `calque:` and legacy `pinpr:` markers.
  * Returns `null` for non-fallback comments or malformed payloads.
@@ -1307,8 +1516,10 @@ export async function foldPinComments(
 ): Promise<PinThread[]> {
   const pinsById = new Map<string, PinThread>();
   const statusBaselineById = new Map<string, string>();
+  const drawingBaselineById = new Map<string, string>();
   const replyFallbacks: Array<{ pinId: string; reply: PinReply }> = [];
   const statusFallbacks: PinStatusFallbackPatch[] = [];
+  const drawingFallbacks: DrawingFallbackUpdate[] = [];
 
   for (const comment of comments) {
     const body = comment.body ?? '';
@@ -1342,7 +1553,16 @@ export async function foldPinComments(
           parsedPin.fixedAt ??
           parsedPin.createdAt;
         statusBaselineById.set(parsedPin.id, statusBaseline);
+        drawingBaselineById.set(parsedPin.id, parsedPin.updatedAt);
       }
+      continue;
+    }
+
+    const drawingFallback = parseDrawingFallbackComment(body, {
+      ...(commentAuthor !== undefined ? { author: commentAuthor } : {}),
+    });
+    if (drawingFallback) {
+      drawingFallbacks.push(drawingFallback);
       continue;
     }
 
@@ -1387,6 +1607,31 @@ export async function foldPinComments(
     const { pin: updated, nextStatusBaseline } = applyStatusFallbackPatch(parent, patch, baseline);
     pinsById.set(patch.pinId, updated);
     statusBaselineById.set(patch.pinId, nextStatusBaseline);
+  }
+
+  const orderedDrawingFallbacks = [...drawingFallbacks].sort((a, b) =>
+    compareIsoTimestamps(a.updatedAt, b.updatedAt)
+  );
+
+  for (const update of orderedDrawingFallbacks) {
+    const parent = pinsById.get(update.pinId);
+    if (!parent) continue;
+    const baseline = drawingBaselineById.get(update.pinId) ?? parent.updatedAt;
+    if (compareIsoTimestamps(update.updatedAt, baseline) >= 0) {
+      const nextUpdatedAt =
+        compareIsoTimestamps(update.updatedAt, parent.updatedAt) > 0
+          ? update.updatedAt
+          : parent.updatedAt;
+      pinsById.set(update.pinId, {
+        ...parent,
+        anchor: {
+          ...parent.anchor,
+          drawing: update.drawing,
+        },
+        updatedAt: nextUpdatedAt,
+      });
+      drawingBaselineById.set(update.pinId, update.updatedAt);
+    }
   }
 
   return Array.from(pinsById.values()).sort((a, b) =>
@@ -1476,6 +1721,10 @@ export function buildLinearPrefillUrl(pin: PinThread, workspaceSlug?: string): s
   }
   if (pin.anchor.region) {
     descLines.push('- **Selection:** Area selection');
+  }
+  if (pin.anchor.drawing) {
+    const shapeLabel = DRAW_SHAPE_LABELS[pin.anchor.drawing.shape] ?? pin.anchor.drawing.shape;
+    descLines.push(`- **Drawing:** ${shapeLabel} (\`${pin.anchor.drawing.color}\`)`);
   }
   if (pin.replaySteps && pin.replaySteps.length > 0) {
     descLines.push('', '**Reproduction steps**');
@@ -1568,6 +1817,9 @@ export function formatPinForAiAgent(pin: PinThread): string {
     lines.push(
       `- Selection: Area selection (${Math.round(x * 100)}%, ${Math.round(y * 100)}%, ${Math.round(width * 100)}%×${Math.round(height * 100)}%)`
     );
+  }
+  if (pin.anchor.drawing) {
+    lines.push(`- Drawing: ${pin.anchor.drawing.shape} (${pin.anchor.drawing.color})`);
   }
   lines.push(`- Tag: \`<${pin.anchor.tagName}>\``);
   if (pin.anchor.testId) {

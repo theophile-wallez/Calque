@@ -1,7 +1,14 @@
 import { analyzePrFiles, buildDemoPrImpact } from '../shared/diff-analyzer';
-import { mergePinReply, type PinStatusFallbackPatch } from '../shared/protocol';
+import {
+  mergePinReply,
+  sanitizeDrawing,
+  serializeDrawingFallbackComment,
+  type DrawingFallbackUpdate,
+  type PinStatusFallbackPatch,
+} from '../shared/protocol';
 import { getDemoPins, getSettings, saveDemoPins } from '../shared/storage';
 import type {
+  AnchorDrawing,
   LinearIssueLink,
   PinReply,
   PinStatus,
@@ -10,7 +17,7 @@ import type {
   PrRef,
   RuntimeMessage,
 } from '../shared/types';
-import { GithubClient, isPatchForbidden } from './github-client';
+import { GithubApiError, GithubClient, isPatchForbidden } from './github-client';
 
 const SESSION_CACHE_PREFIX = 'pinpr:cache:';
 const IMPACT_CACHE_TTL_MS = 60_000;
@@ -126,7 +133,7 @@ function getStatusTimestamp(pin: PinThread): string {
 function preserveCachedFoldedState(
   patched: PinThread,
   cachedPin: PinThread | undefined,
-  mutationKind: 'reply' | 'status' | 'linear'
+  mutationKind: 'reply' | 'status' | 'linear' | 'drawing'
 ): PinThread {
   if (!cachedPin) {
     return patched;
@@ -139,6 +146,16 @@ function preserveCachedFoldedState(
 
   if (mutationKind !== 'linear' && !merged.linearIssue && cachedPin.linearIssue) {
     merged = { ...merged, linearIssue: cachedPin.linearIssue };
+  }
+
+  if (mutationKind !== 'drawing' && !merged.anchor.drawing && cachedPin.anchor.drawing) {
+    merged = {
+      ...merged,
+      anchor: {
+        ...merged.anchor,
+        drawing: cachedPin.anchor.drawing,
+      },
+    };
   }
 
   if (
@@ -174,6 +191,9 @@ function pinsFingerprint(pins: PinThread[]): string {
       p.status,
       p.fixedCommitSha,
       p.linearIssue?.identifier,
+      p.anchor.drawing?.shape,
+      p.anchor.drawing?.color,
+      p.anchor.drawing?.strokeWidth,
       p.updatedAt,
       p.replies.length,
     ])
@@ -254,6 +274,21 @@ function applyLinearIssue(
   return {
     ...latest,
     linearIssue,
+    updatedAt: now,
+  };
+}
+
+function applyPinDrawing(
+  latest: PinThread,
+  drawing: AnchorDrawing,
+  now = new Date().toISOString()
+): PinThread {
+  return {
+    ...latest,
+    anchor: {
+      ...latest.anchor,
+      drawing,
+    },
     updatedAt: now,
   };
 }
@@ -388,6 +423,43 @@ export class SyncEngine {
       );
     }
     return new GithubClient(token, this.fetchImpl);
+  }
+
+  private async postRawPrComment(pr: PrRef, body: string): Promise<void> {
+    const settings = await getSettings();
+    const token = settings.githubToken.trim();
+    if (!token) {
+      throw new Error(
+        'GitHub token is not configured. Open Calque settings to add a Personal Access Token.'
+      );
+    }
+    const fetchFn = this.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    const url = `https://api.github.com/repos/${encodeURIComponent(pr.owner)}/${encodeURIComponent(pr.repo)}/issues/${pr.prNumber}/comments`;
+    const response = await fetchFn(url, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${token}`,
+        'X-GitHub-Api-Version': '2022-11-28',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ body }),
+    });
+    if (!response.ok) {
+      const rawRateLimit = response.headers.get('x-ratelimit-remaining');
+      const parsedRateLimit = rawRateLimit !== null ? Number.parseInt(rawRateLimit, 10) : NaN;
+      const rateLimitRemaining = Number.isNaN(parsedRateLimit) ? undefined : parsedRateLimit;
+      let message = response.statusText || `GitHub API error (${response.status})`;
+      try {
+        const data = (await response.json()) as { message?: unknown };
+        if (typeof data.message === 'string' && data.message.trim().length > 0) {
+          message = data.message;
+        }
+      } catch {
+        // Ignore JSON parse failures on non-JSON error bodies.
+      }
+      throw new GithubApiError(response.status, message, rateLimitRemaining, 'POST');
+    }
   }
 
   private async resolveCommentId(
@@ -828,6 +900,106 @@ export class SyncEngine {
 
         if (cachedPinBefore) {
           updated = applyLinearIssue(cachedPinBefore, linearIssue, lastSyncedAt);
+        } else if (candidatePin) {
+          updated = candidatePin;
+        } else {
+          throw err;
+        }
+        usedFallback = true;
+      }
+
+      const existing = this.cache.get(key);
+      const nextPins = upsertPinInList(existing?.pins ?? [], updated);
+      if (this.globalGeneration === startGlobalGen) {
+        this.bumpGeneration(key);
+        this.setCacheEntry(key, {
+          pins: nextPins,
+          lastSyncedAt,
+          ...(existing?.hasNextPage !== undefined ? { hasNextPage: existing.hasNextPage } : {}),
+          ...(existing?.rateLimitRemaining !== undefined
+            ? { rateLimitRemaining: existing.rateLimitRemaining }
+            : {}),
+        });
+        await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+      }
+
+      return {
+        pin: updated,
+        pins: nextPins,
+        lastSyncedAt,
+        ...(usedFallback ? { usedFallback: true } : {}),
+      };
+    });
+  }
+
+  async updatePinDrawing(
+    pr: PrRef,
+    pinId: string,
+    githubCommentId: number | undefined,
+    drawing: AnchorDrawing,
+    actor: string
+  ): Promise<PinMutationResult> {
+    const cleanDrawing = sanitizeDrawing(drawing);
+    if (!cleanDrawing) {
+      throw new Error('Invalid drawing payload');
+    }
+
+    const key = prCacheKey(pr);
+    return this.enqueueMutation(key, async () => {
+      const startGlobalGen = this.globalGeneration;
+      const lastSyncedAt = new Date().toISOString();
+
+      if (pr.isDemo) {
+        const current = await getDemoPins(pr);
+        const target = current.find((p) => p.id === pinId);
+        if (!target) {
+          throw new Error(`Demo pin ${pinId} not found`);
+        }
+        const updated = applyPinDrawing(target, cleanDrawing, lastSyncedAt);
+        const nextPins = upsertPinInList(current, updated);
+        await saveDemoPins(pr, nextPins);
+        if (this.globalGeneration === startGlobalGen) {
+          this.bumpGeneration(key);
+          this.setCacheEntry(key, { pins: nextPins, lastSyncedAt });
+          await this.broadcastPinsUpdated(pr, nextPins, lastSyncedAt);
+        }
+        return { pin: updated, pins: nextPins, lastSyncedAt };
+      }
+
+      await this.hydrateCache(pr, true);
+      const commentId = await this.resolveCommentId(pr, pinId, githubCommentId);
+      const client = await this.getGithubClient();
+
+      const cachedPinBefore = this.cache
+        .get(key)
+        ?.pins.find((p) => p.id === pinId || p.githubCommentId === commentId);
+
+      let candidatePin: PinThread | undefined;
+      let updated: PinThread;
+      let usedFallback = false;
+
+      try {
+        const patched = await client.updatePinComment(pr, commentId, (latest) => {
+          const next = applyPinDrawing(latest, cleanDrawing, lastSyncedAt);
+          candidatePin = next;
+          return next;
+        });
+        updated = preserveCachedFoldedState(patched, cachedPinBefore, 'drawing');
+      } catch (err) {
+        if (!isPatchForbidden(err)) {
+          throw err;
+        }
+
+        const fallbackUpdate: DrawingFallbackUpdate = {
+          pinId,
+          drawing: cleanDrawing,
+          actor,
+          updatedAt: lastSyncedAt,
+        };
+        await this.postRawPrComment(pr, serializeDrawingFallbackComment(fallbackUpdate));
+
+        if (cachedPinBefore) {
+          updated = applyPinDrawing(cachedPinBefore, cleanDrawing, lastSyncedAt);
         } else if (candidatePin) {
           updated = candidatePin;
         } else {
