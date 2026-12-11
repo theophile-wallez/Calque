@@ -207,6 +207,33 @@ describe('anchor', () => {
         regionRect: null,
       });
     });
+
+    it('reads debugSource from both data-calque-source and legacy data-pinpr-source attributes', async () => {
+      document.body.innerHTML = `
+        <div data-calque-source="src/components/NewCard.tsx:18">
+          <button id="calque-btn">New</button>
+        </div>
+        <div data-pinpr-source="src/components/LegacyCard.tsx:42">
+          <button id="legacy-btn">Legacy</button>
+        </div>
+      `;
+      const calqueBtn = document.getElementById('calque-btn') as HTMLElement;
+      const legacyBtn = document.getElementById('legacy-btn') as HTMLElement;
+      mockVisibleRect(calqueBtn, { left: 10, top: 10, width: 80, height: 32 });
+      mockVisibleRect(legacyBtn, { left: 10, top: 60, width: 80, height: 32 });
+
+      const calqueAnchor = await createElementAnchor(calqueBtn, 50, 26);
+      expect(calqueAnchor.debugSource).toEqual({
+        fileName: 'src/components/NewCard.tsx',
+        lineNumber: 18,
+      });
+
+      const legacyAnchor = await createElementAnchor(legacyBtn, 50, 76);
+      expect(legacyAnchor.debugSource).toEqual({
+        fileName: 'src/components/LegacyCard.tsx',
+        lineNumber: 42,
+      });
+    });
   });
 
   describe('isInsidePinPrUi', () => {

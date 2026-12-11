@@ -27,7 +27,7 @@ function ensureDir(dir: string) {
 
 /**
  * Generates a crisp RGBA PNG icon with zero native dependencies:
- * rounded dark-indigo badge with a vibrant orange-coral PinPR pin mark.
+ * rounded dark-indigo badge with a vibrant orange-coral Calque pin mark.
  */
 function generateIconPng(size: number): Buffer {
   const width = size;
@@ -229,11 +229,11 @@ const targets: esbuild.BuildOptions[] = [
     outfile: path.join(distDir, 'options.js'),
     format: 'esm',
   },
-  // 6. Standalone playground bundle (lets anyone try PinPR in playground without installing extension first)
+  // 6. Standalone playground bundle (lets anyone try Calque in playground without installing extension first)
   {
     ...commonOptions,
     entryPoints: [path.join(root, 'src/content/index.tsx')],
-    outfile: path.join(root, 'playground', 'pinpr-standalone.js'),
+    outfile: path.join(root, 'playground', 'calque-standalone.js'),
     format: 'iife',
     define: {
       'process.env.NODE_ENV': JSON.stringify(isDev ? 'development' : 'production'),
@@ -258,9 +258,9 @@ async function run() {
       staticTimer = setTimeout(() => {
         try {
           copyStaticAssets();
-          console.log('[PinPR] Static assets synced -> dist/');
+          console.log('[Calque] Static assets synced -> dist/');
         } catch (err) {
-          console.error('[PinPR] Failed syncing static assets:', err);
+          console.error('[Calque] Failed syncing static assets:', err);
         }
       }, 80);
     };
@@ -268,10 +268,10 @@ async function run() {
     fs.watch(path.join(root, 'src', 'popup', 'index.html'), syncStatic);
     fs.watch(path.join(root, 'src', 'options', 'index.html'), syncStatic);
 
-    console.log(`[PinPR] Dev watch running v${buildVersion} (extension hot reload enabled) -> dist/`);
+    console.log(`[Calque] Dev watch running v${buildVersion} (extension hot reload enabled) -> dist/`);
   } else {
     await Promise.all(targets.map((t) => esbuild.build(t)));
-    console.log(`[PinPR] ${isDev ? 'Dev' : 'Release'} build v${buildVersion} complete -> dist/`);
+    console.log(`[Calque] ${isDev ? 'Dev' : 'Release'} build v${buildVersion} complete -> dist/`);
   }
 }
 

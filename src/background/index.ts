@@ -81,7 +81,7 @@ export async function handleRuntimeMessage(
         if (disallowed.length > 0) {
           return {
             ok: false,
-            error: `Settings ${disallowed.join(', ')} can only be modified from PinPR extension pages.`,
+            error: `Settings ${disallowed.join(', ')} can only be modified from Calque extension pages.`,
           };
         }
         const safePartial: Partial<ExtensionSettings> = {};
@@ -113,7 +113,7 @@ export async function handleRuntimeMessage(
 
     case 'VERIFY_TOKEN': {
       if (!isExtensionPage) {
-        return { ok: false, error: 'VERIFY_TOKEN is only allowed from PinPR extension pages.' };
+        return { ok: false, error: 'VERIFY_TOKEN is only allowed from Calque extension pages.' };
       }
       const token = message.token.trim();
       if (!token) {
@@ -128,7 +128,7 @@ export async function handleRuntimeMessage(
       if (!isExtensionPage) {
         return {
           ok: false,
-          error: 'START_DEVICE_FLOW is only allowed from PinPR extension pages.',
+          error: 'START_DEVICE_FLOW is only allowed from Calque extension pages.',
         };
       }
       const result = await startGithubDeviceFlow(message.clientId);
@@ -139,7 +139,7 @@ export async function handleRuntimeMessage(
       if (!isExtensionPage) {
         return {
           ok: false,
-          error: 'POLL_DEVICE_FLOW is only allowed from PinPR extension pages.',
+          error: 'POLL_DEVICE_FLOW is only allowed from Calque extension pages.',
         };
       }
       const result = await pollGithubDeviceFlow(message.clientId, message.deviceCode);
@@ -160,7 +160,7 @@ export async function handleRuntimeMessage(
       if (!isExtensionPage) {
         return {
           ok: false,
-          error: 'LIST_LINEAR_TEAMS is only allowed from PinPR extension pages.',
+          error: 'LIST_LINEAR_TEAMS is only allowed from Calque extension pages.',
         };
       }
       const apiKey = message.apiKey.trim();
@@ -177,21 +177,21 @@ export async function handleRuntimeMessage(
       if (!apiKey) {
         return {
           ok: false,
-          error: 'Linear API key is not configured. Open PinPR settings to add one.',
+          error: 'Linear API key is not configured. Open Calque settings to add one.',
         };
       }
       const teamId = (message.teamId ?? settings.linearTeamId).trim();
       if (!teamId) {
         return {
           ok: false,
-          error: 'Linear team is not configured. Open PinPR settings to select a team.',
+          error: 'Linear team is not configured. Open Calque settings to select a team.',
         };
       }
 
       const linearIssue = await createLinearIssueFromPin(apiKey, teamId, message.pin);
       const actor = message.pr.isDemo
         ? settings.demoPersona
-        : settings.githubUser?.login || message.pin.author || 'pinpr';
+        : settings.githubUser?.login || message.pin.author || 'calque';
 
       try {
         const mutation = await syncEngine.attachLinearIssue(

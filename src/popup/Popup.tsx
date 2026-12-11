@@ -279,7 +279,7 @@ export function Popup(): React.ReactElement {
               <MapPin size={16} color="#ffffff" strokeWidth={2.5} />
             </div>
             <div>
-              <span className="brand-name">PinPR</span>
+              <span className="brand-name">Calque</span>
               <span className="brand-sub">Live PR Design Review</span>
             </div>
           </div>

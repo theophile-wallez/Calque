@@ -1,21 +1,21 @@
-# PinPR — Zero-Backend Live PR Design Review
+# Calque — Zero-Backend Live PR Design Review
 
-PinPR is a Chromium (MV3) extension that lets designers and engineers annotate preview deployments directly on the live DOM — with **interaction freeze**, **automatic action replay**, **motion & frame-drop profiling**, and a **design token inspector** — synced directly to **GitHub Pull Request comments** with **zero backend**.
+Calque (`theophile-wallez/calque`) is a Chromium (MV3) extension that lets designers and engineers annotate preview deployments directly on the live DOM — with **interaction freeze**, **automatic action replay**, **motion & frame-drop profiling**, and a **design token inspector** — synced directly to **GitHub Pull Request comments** with **zero backend**.
 
 ---
 
 ## Features
 
-- **GitHub-as-a-DB (Zero Infra):** Each pin thread is stored as a single readable GitHub PR comment (`<!-- pinpr:v1 ... -->`). Replies and status updates `PATCH` the comment by default and automatically fall back to lightweight `<!-- pinpr:reply-to:<pinId> -->` / `<!-- pinpr:status-for:<pinId> -->` comments on HTTP `403` (for collaborators without repo Write permission). Conditional `If-None-Match` (`ETag`) polling returns `304 Not Modified` when unchanged (0 rate-limit cost).
+- **GitHub-as-a-DB (Zero Infra):** Each pin thread is stored as a single readable GitHub PR comment (`<!-- calque:v1 ... -->`). Replies and status updates `PATCH` the comment by default and automatically fall back to lightweight `<!-- calque:reply-to:<pinId> -->` / `<!-- calque:status-for:<pinId> -->` comments on HTTP `403` (for collaborators without repo Write permission). Conditional `If-None-Match` (`ETag`) polling returns `304 Not Modified` when unchanged (0 rate-limit cost). Legacy `pinpr:v1` markers remain backwards-compatible.
 - **GitHub Device Flow & PAT Auth:** Sign in with an 8-character GitHub Device Flow code (zero PAT needed for designers) or paste a fine-grained PAT (`Pull requests: Read and write`).
-- **Figma-style Pins, Regions & Deep Links:** Circular avatar markers with `+N` reply count pills, click-to-pin OR click-and-drag to highlight an entire **area/region**, plus 1-click `#pinpr=<id>` deep links that auto-navigate, replay steps, and open the pin.
+- **Figma-style Pins, Regions & Deep Links:** Circular avatar markers with `+N` reply count pills, click-to-pin OR click-and-drag to highlight an entire **area/region**, plus 1-click `#calque=<id>` deep links that auto-navigate, replay steps, and open the pin.
 - **3-State Validation Lifecycle (`Open` → `Fixed · to verify` → `Resolved`):** Engineers mark pins `Fixed` (attaching the commit SHA) so designers see a dedicated **To verify** tab on their next visit.
 - **Sonner-Style Notifications & Subtle Sound Chimes:** Stacked interactive toasts + optional Web Audio chime whenever a collaborator posts a new pin, reply, or status update.
 - **Multi-Signal DOM Anchoring + IDE `file:line`:** Combines `data-testid`, stable `id`, CSS selector, XPath, `aria-label` + `role`, text snippet, React Fiber component hierarchy (`__reactFiber$`), and `_debugSource` clickable IDE links (`Cursor` / `VS Code` / `Zed`).
-- **Freeze Mode (`Alt+F`), Slow-Motion Time Dilation (`S`), Action Replay & Motion/Frame-Drop Profiler (`R`):** Freeze open dropdowns/hover states, slow down all host-page CSS transitions, `@keyframes`, WAAPI, and JS/`motion/react` spring animations (`0.5×`, `0.25×`, `0.1×`) while keeping PinPR at `1×`, replay user clicks/navigation to reveal hidden UI, and capture real `rAF` frame deltas (`>25ms` jank) with a scrubbable `0.25×`–`1×` player.
+- **Freeze Mode (`Alt+F`), Slow-Motion Time Dilation (`S`), Action Replay & Motion/Frame-Drop Profiler (`R`):** Freeze open dropdowns/hover states, slow down all host-page CSS transitions, `@keyframes`, WAAPI, and JS/`motion/react` spring animations (`0.5×`, `0.25×`, `0.1×`) while keeping Calque at `1×`, replay user clicks/navigation to reveal hidden UI, and capture real `rAF` frame deltas (`>25ms` jank) with a scrubbable `0.25×`–`1×` player.
 - **Design Inspector (`I`) + Figma `Alt` Distance Ruler:** Inspect typography, colors, spacing, CSS custom properties (`--*`), and hold `Alt` (optionally clicking an element to lock it) to show redline pixel distances to parents or siblings.
 - **Out-of-Scope → Linear Issue:** Turn any pin into a Linear issue in 1 click (via Linear GraphQL API when configured, or zero-config pre-filled `linear.app/new` URL).
-- **Closed-Loop Claude Code Skill (`/fix-pins`):** `skills/fix-pins/SKILL.md` + `scripts/pinpr-cli.ts` read open pins directly from a PR via `gh`, apply fixes, and mark each pin `Fixed` with the new commit SHA.
+- **Closed-Loop Claude Code Skill (`/fix-pins`):** `skills/fix-pins/SKILL.md` + `scripts/calque-cli.ts` (`pnpm calque-cli`) read open pins directly from a PR via `gh`, apply fixes, and mark each pin `Fixed` with the new commit SHA.
 
 ---
 
@@ -33,7 +33,7 @@ pnpm build
 1. Open `chrome://extensions`
 2. Enable **Developer mode** (top right)
 3. Click **Load unpacked** and select the `dist/` folder
-4. Click the PinPR icon → **Settings & URL Rules**:
+4. Click the Calque icon → **Settings & URL Rules**:
    - Paste a GitHub Fine-grained PAT with **`Pull requests: Read and write`** permission (stored locally in `chrome.storage.local` only)
    - Set your default `owner` and `repo` (or customize the preview URL regex) and test it with the **Live URL Regex Tester**
 
@@ -73,13 +73,14 @@ Open `http://localhost:4173` — the playground includes:
 pnpm dev           # Watch mode -> dist/ with dev-only extension hot reload (no dev server / no WS)
 pnpm build:dev     # One-shot dev build with hot reload enabled
 pnpm build:release # Auto-versioned production minified build -> dist/ (hot reload stripped out)
-pnpm package       # Zip dist/ into artifacts/pinpr-chrome-v<version>.zip + SHA256SUMS.txt
+pnpm package       # Zip dist/ into artifacts/calque-chrome-v<version>.zip + SHA256SUMS.txt
 pnpm version:print # Print automatic commit-counted version (<BASE_VERSION>.<commits>)
+pnpm calque-cli    # Inspect and mark-fixed PR annotations via gh CLI
 pnpm typecheck     # Strict TypeScript check
-pnpm test          # Run Vitest suite (75 unit & integration tests)
+pnpm test          # Run Vitest suite
 ```
 
 - **Automatic versioning:** `src/manifest.ts` holds only `<major>.<minor>` (`BASE_VERSION`). The patch number is the number of git commits since `BASE_VERSION` last changed, so every commit on `main` gets a strictly higher version automatically (`0.2.0`, `0.2.1`, …).
-- **CI & Releases:** Every push/PR runs `.github/workflows/ci.yml` and uploads the packaged extension artifact. Trigger `.github/workflows/release.yml` (`gh workflow run release.yml --ref main`) to publish the versioned `.zip` as a GitHub Release.
+- **CI & Releases:** Every push/PR runs `.github/workflows/ci.yml` and uploads the packaged extension artifact. Trigger `.github/workflows/release.yml` (`gh workflow run release.yml --ref main`) to publish the versioned `.zip` as a GitHub Release on `theophile-wallez/calque`.
 
 In dev mode (`pnpm dev`), load `dist/` once in `chrome://extensions` (with Developer mode on). Whenever you edit files and switch back to Chrome, the background worker hashes the bundles on disk, reloads the extension automatically, and open tabs reload onto the new content script.

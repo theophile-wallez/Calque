@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="git-sha" content="a7f3c92" />
-    <title>Acme Cloud — Workspace Admin (PinPR Playground)</title>
+    <title>Acme Cloud — Workspace Admin (Calque Playground)</title>
     <style>
       :root,
       [data-theme='light'] {
@@ -1009,9 +1009,9 @@
     <!-- Top Info Banner -->
     <div class="pinpr-info-banner" role="banner" data-testid="pinpr-playground-banner">
       <div class="pinpr-info-banner-left">
-        <span class="pinpr-pill">PinPR Playground</span>
+        <span class="pinpr-pill">Calque Playground</span>
         <span>
-          Try PinPR right here! Press <span class="banner-kbd">C</span> to pin,
+          Try Calque right here! Press <span class="banner-kbd">C</span> to pin,
           <span class="banner-kbd">Alt+F</span> to freeze open menus,
           <span class="banner-kbd">R</span> to record jank,
           <span class="banner-kbd">I</span> to inspect tokens, or open this page in a 2nd tab and
@@ -1022,7 +1022,7 @@
 
     <div class="app-layout">
       <!-- Sidebar -->
-      <aside class="sidebar" aria-label="Workspace navigation" data-pinpr-source="src/components/WorkspaceSidebar.tsx:24">
+      <aside class="sidebar" aria-label="Workspace navigation" data-calque-source="src/components/WorkspaceSidebar.tsx:24">
         <div class="org-header">
           <div class="org-logo">A</div>
           <div>
@@ -1040,7 +1040,7 @@
                 class="nav-link"
                 data-route="/members"
                 data-testid="nav-members"
-                data-pinpr-source="src/components/WorkspaceSidebar.tsx:46"
+                data-calque-source="src/components/WorkspaceSidebar.tsx:46"
               >
                 <span class="nav-link-left">Members</span>
                 <span class="nav-count" id="nav-count-members">5</span>
@@ -1052,7 +1052,7 @@
                 class="nav-link"
                 data-route="/api-keys"
                 data-testid="nav-api-keys"
-                data-pinpr-source="src/components/WorkspaceSidebar.tsx:58"
+                data-calque-source="src/components/WorkspaceSidebar.tsx:58"
               >
                 <span class="nav-link-left">API Keys</span>
                 <span class="nav-count" id="nav-count-keys">3</span>
@@ -1064,7 +1064,7 @@
                 class="nav-link"
                 data-route="/roles"
                 data-testid="nav-roles"
-                data-pinpr-source="src/components/WorkspaceSidebar.tsx:70"
+                data-calque-source="src/components/WorkspaceSidebar.tsx:70"
               >
                 <span class="nav-link-left">RBAC Roles</span>
                 <span class="nav-count" id="nav-count-roles">3</span>
@@ -1128,9 +1128,9 @@
       aria-modal="true"
       aria-labelledby="invite-modal-title"
       data-testid="invite-member-modal"
-      data-pinpr-source="src/components/InviteModal.tsx:31"
+      data-calque-source="src/components/InviteModal.tsx:31"
     >
-      <div class="modal" data-pinpr-source="src/components/InviteModal.tsx:31">
+      <div class="modal" data-calque-source="src/components/InviteModal.tsx:31">
         <div class="modal-header">
           <h2 class="modal-title" id="invite-modal-title">Invite workspace member</h2>
           <button
@@ -1192,7 +1192,7 @@
               type="submit"
               class="btn btn-primary"
               data-testid="invite-submit-btn"
-              data-pinpr-source="src/components/InviteModal.tsx:96"
+              data-calque-source="src/components/InviteModal.tsx:96"
             >
               Send Invitation
             </button>
@@ -1209,9 +1209,9 @@
       aria-modal="true"
       aria-labelledby="apikey-drawer-title"
       data-testid="create-apikey-drawer"
-      data-pinpr-source="src/components/ApiKeysDrawer.tsx:64"
+      data-calque-source="src/components/ApiKeysDrawer.tsx:64"
     >
-      <div class="drawer" id="apikey-drawer-panel" data-pinpr-source="src/components/ApiKeysDrawer.tsx:64">
+      <div class="drawer" id="apikey-drawer-panel" data-calque-source="src/components/ApiKeysDrawer.tsx:64">
         <div class="drawer-header">
           <h2 class="modal-title" id="apikey-drawer-title">Create API Key</h2>
           <button
@@ -1277,7 +1277,7 @@
               type="submit"
               class="btn btn-primary"
               data-testid="apikey-submit-btn"
-              data-pinpr-source="src/components/ApiKeysDrawer.tsx:128"
+              data-calque-source="src/components/ApiKeysDrawer.tsx:128"
             >
               Generate Key
             </button>
@@ -1453,7 +1453,7 @@
 
         /**
          * Intentional main-thread jank generator (~45ms busy loop across 6 animation frames)
-         * so PinPR's Motion & Frame-Drop Recorder (R) captures real red dropped frames!
+         * so Calque's Motion & Frame-Drop Recorder (R) captures real red dropped frames!
          */
         function triggerChoppyFrames(framesCount) {
           if (!state.simulateJank) return;
@@ -1873,7 +1873,7 @@
               ).join('');
 
               return `
-                <tr data-testid="member-row-${m.id}" data-pinpr-source="src/components/MembersTable.tsx:48">
+                <tr data-testid="member-row-${m.id}" data-calque-source="src/components/MembersTable.tsx:48">
                   <td>
                     <div class="member-cell">
                       <div class="avatar" style="background: ${m.color}">${escapeHtml(initials(m.name))}</div>
@@ -1884,7 +1884,7 @@
                     </div>
                   </td>
                   <td>
-                    <div class="dropdown-wrap" data-pinpr-source="src/components/RoleDropdown.tsx:92">
+                    <div class="dropdown-wrap" data-calque-source="src/components/RoleDropdown.tsx:92">
                       <button
                         type="button"
                         class="dropdown-trigger"
@@ -1893,7 +1893,7 @@
                         aria-label="Change role for ${escapeHtml(m.name)}"
                         data-member-trigger="${m.id}"
                         data-testid="role-trigger-${m.id}"
-                        data-pinpr-source="src/components/RoleDropdown.tsx:92"
+                        data-calque-source="src/components/RoleDropdown.tsx:92"
                       >
                         <span>${escapeHtml(m.role)}</span>
                         <span aria-hidden="true">&#9662;</span>
@@ -1904,7 +1904,7 @@
                         aria-label="Role options for ${escapeHtml(m.name)}"
                         data-member-menu="${m.id}"
                         data-testid="role-menu-${m.id}"
-                        data-pinpr-source="src/components/RoleDropdown.tsx:118"
+                        data-calque-source="src/components/RoleDropdown.tsx:118"
                       >
                         ${menuItems}
                       </div>
@@ -1918,7 +1918,7 @@
             .join('');
 
           return `
-            <div class="page-header" data-pinpr-source="src/components/MembersHeader.tsx:18">
+            <div class="page-header" data-calque-source="src/components/MembersHeader.tsx:18">
               <div>
                 <h1 class="page-title">Workspace Members</h1>
                 <p class="page-desc">
@@ -1930,13 +1930,13 @@
                 class="btn btn-primary"
                 id="open-invite-modal-btn"
                 data-testid="invite-member-btn"
-                data-pinpr-source="src/components/InviteModal.tsx:31"
+                data-calque-source="src/components/InviteModal.tsx:31"
               >
                 + Invite member
               </button>
             </div>
 
-            <div class="table-toolbar" data-pinpr-source="src/components/MembersToolbar.tsx:27">
+            <div class="table-toolbar" data-calque-source="src/components/MembersToolbar.tsx:27">
               <input
                 type="text"
                 class="search-input"
@@ -1945,14 +1945,14 @@
                 value="${escapeHtml(state.searchQuery)}"
                 aria-label="Search workspace members"
                 data-testid="members-search"
-                data-pinpr-source="src/components/MembersToolbar.tsx:34"
+                data-calque-source="src/components/MembersToolbar.tsx:34"
               />
               <span style="font-size: 12.5px; color: var(--text-muted)">
                 Showing <strong>${filtered.length}</strong> of ${state.members.length} members
               </span>
             </div>
 
-            <div class="surface-card" data-pinpr-source="src/components/MembersTable.tsx:48">
+            <div class="surface-card" data-calque-source="src/components/MembersTable.tsx:48">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -1978,7 +1978,7 @@
           const rowsHtml = state.apiKeys
             .map(
               (k) => `
-                <tr data-testid="apikey-row-${k.id}" data-pinpr-source="src/components/ApiKeysTable.tsx:52">
+                <tr data-testid="apikey-row-${k.id}" data-calque-source="src/components/ApiKeysTable.tsx:52">
                   <td>
                     <div style="font-weight: 600">${escapeHtml(k.name)}</div>
                     <div class="code-chip" style="display: inline-block; margin-top: 4px">${escapeHtml(k.prefix)}</div>
@@ -2024,7 +2024,7 @@
                 class="btn btn-primary"
                 id="open-apikey-drawer-btn"
                 data-testid="create-apikey-btn"
-                data-pinpr-source="src/components/ApiKeysDrawer.tsx:64"
+                data-calque-source="src/components/ApiKeysDrawer.tsx:64"
               >
                 + Create API Key
               </button>
@@ -2032,7 +2032,7 @@
 
             ${
               expiringCount > 0
-                ? `<div class="callout" role="alert" data-testid="apikey-expiry-warning" data-pinpr-source="src/components/ExpiryBanner.tsx:19">
+                ? `<div class="callout" role="alert" data-testid="apikey-expiry-warning" data-calque-source="src/components/ExpiryBanner.tsx:19">
                     <div>
                       <strong>Expiration warning:</strong> ${expiringCount} API key expires within 7 days. Rotate it before production traffic is impacted.
                     </div>
@@ -2041,7 +2041,7 @@
                 : ''
             }
 
-            <div class="surface-card" data-pinpr-source="src/components/ApiKeysTable.tsx:52">
+            <div class="surface-card" data-calque-source="src/components/ApiKeysTable.tsx:52">
               <table class="data-table">
                 <thead>
                   <tr>
@@ -2062,7 +2062,7 @@
           const cardsHtml = state.roles
             .map(
               (role) => `
-                <section class="role-card" data-testid="role-card-${role.id}" data-pinpr-source="src/components/RolePermissionCard.tsx:41">
+                <section class="role-card" data-testid="role-card-${role.id}" data-calque-source="src/components/RolePermissionCard.tsx:41">
                   <div class="role-card-header">
                     <div>
                       <h2 class="role-card-title">${escapeHtml(role.name)}</h2>
@@ -2227,7 +2227,7 @@
           setTimeout(() => {
             if (!document.getElementById('pinpr-extension-root')) {
               const s = document.createElement('script');
-              s.src = './pinpr-standalone.js';
+              s.src = './calque-standalone.js';
               document.body.appendChild(s);
             }
           }, 150);

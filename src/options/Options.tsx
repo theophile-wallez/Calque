@@ -598,7 +598,7 @@ export function Options(): React.ReactElement {
               <MapPin size={20} color="#ffffff" strokeWidth={2.5} />
             </div>
             <div>
-              <h1 className="brand-title">PinPR Settings</h1>
+              <h1 className="brand-title">Calque Settings</h1>
               <p className="brand-subtitle">
                 Zero-backend DOM design review synced directly to GitHub Pull Requests.
               </p>
@@ -776,7 +776,7 @@ export function Options(): React.ReactElement {
                         transition={{ duration: 0.22, ease: EASE_OUT }}
                       >
                         <div style={{ fontSize: 13, color: '#f4f5f8', fontWeight: 600 }}>
-                          Enter this code on GitHub to authorize PinPR:
+                          Enter this code on GitHub to authorize Calque:
                         </div>
 
                         <div className="device-code-row">
@@ -1440,7 +1440,7 @@ export function Options(): React.ReactElement {
               <div>
                 <div className="setting-title">Auto-activate Overlay</div>
                 <div className="setting-desc">
-                  Automatically mount the floating PinPR toolbar whenever a page URL matches a PR
+                  Automatically mount the floating Calque toolbar whenever a page URL matches a PR
                   rule.
                 </div>
               </div>
@@ -1505,7 +1505,7 @@ export function Options(): React.ReactElement {
                 <span>Keyboard Shortcuts</span>
               </h2>
               <p className="section-desc">
-                Available whenever the PinPR overlay is active (ignored while typing inside form
+                Available whenever the Calque overlay is active (ignored while typing inside form
                 inputs).
               </p>
             </div>

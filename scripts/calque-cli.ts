@@ -27,16 +27,16 @@ type StatusFilter = PinStatus | 'all';
 const VALID_STATUS_FILTERS = new Set<StatusFilter>(['open', 'fixed', 'resolved', 'all']);
 
 function printUsage(): void {
-  const usage = `PinPR CLI — inspect and update PinPR design review annotations via gh api
+  const usage = `Calque CLI — inspect and update Calque design review annotations via gh api
 
 Usage:
-  pinpr-cli list <owner/repo#pr | pr-url | pr-number> [--status open|fixed|resolved|all] [--json]
-  pinpr-cli mark-fixed <owner/repo#pr | pr-url | pr-number> <pinId> [--sha <commitSha>] [--reply <message>]
+  calque-cli list <owner/repo#pr | pr-url | pr-number> [--status open|fixed|resolved|all] [--json]
+  calque-cli mark-fixed <owner/repo#pr | pr-url | pr-number> <pinId> [--sha <commitSha>] [--reply <message>]
 
 Examples:
-  npx tsx scripts/pinpr-cli.ts list acme/web-app#1234
-  npx tsx scripts/pinpr-cli.ts list https://github.com/acme/web-app/pull/1234 --status all --json
-  npx tsx scripts/pinpr-cli.ts mark-fixed acme/web-app#1234 pin-uuid-001 --reply "Tightened padding to 12px"
+  npx tsx scripts/calque-cli.ts list acme/web-app#1234
+  npx tsx scripts/calque-cli.ts list https://github.com/acme/web-app/pull/1234 --status all --json
+  npx tsx scripts/calque-cli.ts mark-fixed acme/web-app#1234 pin-uuid-001 --reply "Tightened padding to 12px"
 `;
   process.stdout.write(usage);
 }
@@ -201,7 +201,7 @@ async function handleListCommand(args: string[]): Promise<void> {
   }
 
   if (!prArg) {
-    throw new Error('Missing PR reference. Usage: pinpr-cli list <owner/repo#pr | pr-url>');
+    throw new Error('Missing PR reference. Usage: calque-cli list <owner/repo#pr | pr-url>');
   }
 
   const pr = resolvePrRef(prArg);
@@ -277,7 +277,7 @@ async function handleMarkFixedCommand(args: string[]): Promise<void> {
 
   if (!prArg || !pinIdArg) {
     throw new Error(
-      'Missing arguments. Usage: pinpr-cli mark-fixed <owner/repo#pr | pr-url> <pinId> [--sha <sha>] [--reply <message>]'
+      'Missing arguments. Usage: calque-cli mark-fixed <owner/repo#pr | pr-url> <pinId> [--sha <sha>] [--reply <message>]'
     );
   }
 

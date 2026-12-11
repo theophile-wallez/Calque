@@ -19,11 +19,36 @@ import type {
   PrRef,
 } from './types';
 
-export const PINPR_MARKER_START = '<!-- pinpr:v1';
-export const PINPR_MARKER_END = '-->';
-export const PINPR_REPLY_MARKER_PREFIX = '<!-- pinpr:reply-to:';
-export const PINPR_STATUS_MARKER_PREFIX = '<!-- pinpr:status-for:';
+export const CALQUE_MARKER_START = '<!-- calque:v1';
+export const CALQUE_MARKER_END = '-->';
+export const CALQUE_REPLY_MARKER_PREFIX = '<!-- calque:reply-to:';
+export const CALQUE_STATUS_MARKER_PREFIX = '<!-- calque:status-for:';
+
+export const PINPR_MARKER_START = CALQUE_MARKER_START;
+export const PINPR_MARKER_END = CALQUE_MARKER_END;
+export const PINPR_REPLY_MARKER_PREFIX = CALQUE_REPLY_MARKER_PREFIX;
+export const PINPR_STATUS_MARKER_PREFIX = CALQUE_STATUS_MARKER_PREFIX;
 export const MAX_GITHUB_COMMENT_LENGTH = 65_000;
+
+const PARENT_MARKERS = [CALQUE_MARKER_START, '<!-- pinpr:v1'] as const;
+const REPLY_MARKER_PREFIXES = [CALQUE_REPLY_MARKER_PREFIX, '<!-- pinpr:reply-to:'] as const;
+const STATUS_MARKER_PREFIXES = [CALQUE_STATUS_MARKER_PREFIX, '<!-- pinpr:status-for:'] as const;
+
+function findLastMarker(
+  markdown: string,
+  markers: readonly string[]
+): { index: number; length: number } | null {
+  let bestIndex = -1;
+  let bestLength = 0;
+  for (const marker of markers) {
+    const idx = markdown.lastIndexOf(marker);
+    if (idx > bestIndex) {
+      bestIndex = idx;
+      bestLength = marker.length;
+    }
+  }
+  return bestIndex === -1 ? null : { index: bestIndex, length: bestLength };
+}
 
 export interface PinStatusFallbackPatch {
   pinId: string;
@@ -219,7 +244,7 @@ function buildVisibleMarkdown(pin: PinThread, opts: VisibleMarkdownOptions): str
   if (pin.replies.length > 0 && opts.maxReplies >= 0) {
     if (opts.maxReplies === 0) {
       sections.push(
-        `### Replies\n- _(${pin.replies.length} ${pin.replies.length === 1 ? 'reply' : 'replies'} stored in PinPR data)_`
+        `### Replies\n- _(${pin.replies.length} ${pin.replies.length === 1 ? 'reply' : 'replies'} stored in Calque data)_`
       );
     } else {
       const shownReplies =
@@ -326,7 +351,7 @@ function tryComposeWithinLimit(pin: PinThread, hiddenBlock: string): string | nu
 
 /**
  * Serializes a PinThread into a human-readable GitHub PR comment with a hidden machine-readable
- * `<!-- pinpr:v1 ... -->` payload at the bottom, staying safely under GitHub's 65,536-char limit.
+ * `<!-- calque:v1 ... -->` payload at the bottom, staying safely under GitHub's 65,536-char limit.
  */
 export async function serializePinComment(pin: PinThread): Promise<string> {
   const {
@@ -812,7 +837,8 @@ function sanitizeMotionClip(value: unknown): MotionClip | undefined {
 
 /**
  * Extracts and validates a PinThread from a GitHub PR comment Markdown body.
- * Returns `null` for non-PinPR comments or malformed payloads.
+ * Parses both `<!-- calque:v1` and legacy `<!-- pinpr:v1` payloads.
+ * Returns `null` for non-Calque comments or malformed payloads.
  */
 export async function parsePinComment(
   markdown: string,
@@ -828,13 +854,13 @@ export async function parsePinComment(
     return null;
   }
 
-  const startIdx = markdown.lastIndexOf(PINPR_MARKER_START);
-  if (startIdx === -1) {
+  const startMatch = findLastMarker(markdown, PARENT_MARKERS);
+  if (!startMatch) {
     return null;
   }
 
-  const afterStart = startIdx + PINPR_MARKER_START.length;
-  const endIdx = markdown.indexOf(PINPR_MARKER_END, afterStart);
+  const afterStart = startMatch.index + startMatch.length;
+  const endIdx = markdown.indexOf(CALQUE_MARKER_END, afterStart);
   if (endIdx === -1) {
     return null;
   }
@@ -995,7 +1021,7 @@ function sanitizeMarkerToken(token: string): string {
 
 /**
  * Serializes a standalone fallback reply comment for collaborators who receive HTTP 403
- * when attempting to PATCH another author's PinPR parent comment.
+ * when attempting to PATCH another author's Calque parent comment.
  */
 export function serializeReplyFallbackComment(pinId: string, reply: PinReply): string {
   const safePinId = sanitizeMarkerToken(pinId);
@@ -1008,20 +1034,20 @@ export function serializeReplyFallbackComment(pinId: string, reply: PinReply): s
 
   const encodedJson = escapeJsonForHtmlComment(JSON.stringify(reply));
   return [
-    `> **PinPR reply** to \`${escapeInlineCode(safePinId)}\` · **@${safeAuthor}** (${safeDate})`,
+    `> **Calque reply** to \`${escapeInlineCode(safePinId)}\` · **@${safeAuthor}** (${safeDate})`,
     quotedBody,
-    `${PINPR_REPLY_MARKER_PREFIX}${safePinId}\n${encodedJson}\n${PINPR_MARKER_END}`,
+    `${CALQUE_REPLY_MARKER_PREFIX}${safePinId}\n${encodedJson}\n${CALQUE_MARKER_END}`,
   ].join('\n\n');
 }
 
 /**
  * Serializes a standalone fallback status / metadata patch comment for collaborators
- * who cannot PATCH another author's PinPR parent comment.
+ * who cannot PATCH another author's Calque parent comment.
  */
 export function serializeStatusFallbackComment(patch: PinStatusFallbackPatch): string {
   const safePinId = sanitizeMarkerToken(patch.pinId);
   const safeActor = sanitizeHtmlCommentBoundaries(patch.actor);
-  const parts: string[] = [`**PinPR update** for \`${escapeInlineCode(safePinId)}\``];
+  const parts: string[] = [`**Calque update** for \`${escapeInlineCode(safePinId)}\``];
 
   if (patch.status) {
     parts.push(formatStatusBadge(patch.status, patch.commitSha));
@@ -1036,12 +1062,13 @@ export function serializeStatusFallbackComment(patch: PinStatusFallbackPatch): s
   const encodedJson = escapeJsonForHtmlComment(JSON.stringify(patch));
   return [
     `> ${parts.join(' · ')}`,
-    `${PINPR_STATUS_MARKER_PREFIX}${safePinId}\n${encodedJson}\n${PINPR_MARKER_END}`,
+    `${CALQUE_STATUS_MARKER_PREFIX}${safePinId}\n${encodedJson}\n${CALQUE_MARKER_END}`,
   ].join('\n\n');
 }
 
 /**
  * Parses a fallback reply or status/metadata patch comment.
+ * Supports both `calque:` and legacy `pinpr:` markers.
  * Returns `null` for non-fallback comments or malformed payloads.
  */
 export function parseFallbackComment(
@@ -1054,16 +1081,16 @@ export function parseFallbackComment(
     return null;
   }
 
-  const replyIdx = markdown.lastIndexOf(PINPR_REPLY_MARKER_PREFIX);
-  const statusIdx = markdown.lastIndexOf(PINPR_STATUS_MARKER_PREFIX);
+  const replyMatch = findLastMarker(markdown, REPLY_MARKER_PREFIXES);
+  const statusMatch = findLastMarker(markdown, STATUS_MARKER_PREFIXES);
 
-  if (replyIdx === -1 && statusIdx === -1) {
+  if (!replyMatch && !statusMatch) {
     return null;
   }
 
-  if (replyIdx > statusIdx) {
-    const afterPrefix = replyIdx + PINPR_REPLY_MARKER_PREFIX.length;
-    const endIdx = markdown.indexOf(PINPR_MARKER_END, afterPrefix);
+  if (replyMatch && (!statusMatch || replyMatch.index > statusMatch.index)) {
+    const afterPrefix = replyMatch.index + replyMatch.length;
+    const endIdx = markdown.indexOf(CALQUE_MARKER_END, afterPrefix);
     if (endIdx === -1) return null;
 
     const block = markdown.slice(afterPrefix, endIdx);
@@ -1089,8 +1116,8 @@ export function parseFallbackComment(
     return { kind: 'reply', pinId, reply };
   }
 
-  const afterPrefix = statusIdx + PINPR_STATUS_MARKER_PREFIX.length;
-  const endIdx = markdown.indexOf(PINPR_MARKER_END, afterPrefix);
+  const afterPrefix = statusMatch!.index + statusMatch!.length;
+  const endIdx = markdown.indexOf(CALQUE_MARKER_END, afterPrefix);
   if (endIdx === -1) return null;
 
   const block = markdown.slice(afterPrefix, endIdx);
@@ -1266,8 +1293,8 @@ function applyStatusFallbackPatch(
 }
 
 /**
- * Folds raw GitHub PR comments (parent `pinpr:v1` threads plus `pinpr:reply-to` and
- * `pinpr:status-for` 403 fallback comments) into a unified list of PinThreads sorted by `createdAt`.
+ * Folds raw GitHub PR comments (parent `calque:v1` / legacy `pinpr:v1` threads plus
+ * `reply-to` and `status-for` 403 fallback comments) into a unified list of PinThreads sorted by `createdAt`.
  */
 export async function foldPinComments(
   comments: Array<{
@@ -1368,28 +1395,28 @@ export async function foldPinComments(
 }
 
 /**
- * Sets `#pinpr=<pinId>` cleanly on a page URL to produce a shareable deep link.
+ * Sets `#calque=<pinId>` cleanly on a page URL to produce a shareable deep link.
  */
 export function buildPinDeepLink(pageUrl: string, pinId: string): string {
   const encodedId = encodeURIComponent(pinId);
   try {
     const parsed = new URL(pageUrl);
-    parsed.hash = `pinpr=${encodedId}`;
+    parsed.hash = `calque=${encodedId}`;
     return parsed.toString();
   } catch {
     const withoutHash = pageUrl.split('#')[0] ?? pageUrl;
-    return `${withoutHash}#pinpr=${encodedId}`;
+    return `${withoutHash}#calque=${encodedId}`;
   }
 }
 
 /**
- * Extracts `<pinId>` from a URL hash matching `#pinpr=<id>`.
+ * Extracts `<pinId>` from a URL hash matching `#calque=<id>` (or legacy `#pinpr=<id>`).
  */
 export function extractPinIdFromHash(hash: string): string | null {
   if (!hash) {
     return null;
   }
-  const match = /^#?pinpr=([^&]+)/.exec(hash.trim());
+  const match = /^#?(?:calque|pinpr)=([^&]+)/.exec(hash.trim());
   const raw = match?.[1];
   if (!raw) {
     return null;
@@ -1649,7 +1676,7 @@ export function formatAllPinsForAiAgent(pins: PinThread[], pr: PrRef): string {
       : `${openCount} open, ${resolvedCount} resolved`;
 
   const lines: string[] = [
-    `# PinPR Design Review Feedback — ${prLabel}`,
+    `# Calque Design Review Feedback — ${prLabel}`,
     '',
     `Total pins: ${pins.length} (${breakdown})`,
   ];

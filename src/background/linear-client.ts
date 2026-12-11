@@ -94,7 +94,7 @@ export async function listLinearTeams(
   fetchImpl?: typeof fetch
 ): Promise<LinearTeam[]> {
   const query = `
-    query PinPrListTeams {
+    query CalqueListTeams {
       teams(first: 50) {
         nodes {
           id
@@ -201,7 +201,7 @@ export async function createLinearIssueFromPin(
   }
 
   const mutation = `
-    mutation PinPrCreateIssue($input: IssueCreateInput!) {
+    mutation CalqueCreateIssue($input: IssueCreateInput!) {
       issueCreate(input: $input) {
         success
         issue {

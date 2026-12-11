@@ -74,7 +74,7 @@ jobs:
       - name: Download packaged extension from CI
         uses: actions/download-artifact@v4
         with:
-          name: pinpr-chrome-extension
+          name: calque-chrome-extension
           path: artifacts
 
       - name: Publish GitHub Release
@@ -88,8 +88,8 @@ jobs:
             exit 0
           fi
           gh release create "v$VERSION" \
-            "artifacts/pinpr-chrome-v$VERSION.zip" \
+            "artifacts/calque-chrome-v$VERSION.zip" \
             "artifacts/SHA256SUMS.txt" \
             --target "$GITHUB_SHA" \
-            --title "PinPR v$VERSION" \
+            --title "Calque v$VERSION" \
             --generate-notes

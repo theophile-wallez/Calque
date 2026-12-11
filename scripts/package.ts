@@ -71,7 +71,7 @@ function main(): void {
   fs.mkdirSync(artifactsDir, { recursive: true });
   const tagArg = process.argv[2]?.trim();
   const label = tagArg ? tagArg.replace(/^v/, '') : version;
-  const zipName = `pinpr-chrome-v${label}.zip`;
+  const zipName = `calque-chrome-v${label}.zip`;
   const zipPath = path.join(artifactsDir, zipName);
 
   if (fs.existsSync(zipPath)) {
@@ -94,8 +94,8 @@ function main(): void {
   fs.writeFileSync(sumsPath, `${sha256}  ${zipName}\n`, 'utf8');
 
   const sizeKb = (zipBytes.length / 1024).toFixed(1);
-  console.log(`[PinPR] Packaged ${files.length} files -> artifacts/${zipName} (${sizeKb} KB)`);
-  console.log(`[PinPR] SHA-256: ${sha256}`);
+  console.log(`[Calque] Packaged ${files.length} files -> artifacts/${zipName} (${sizeKb} KB)`);
+  console.log(`[Calque] SHA-256: ${sha256}`);
 }
 
 main();

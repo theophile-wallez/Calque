@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "PinPR — Live PR Design Review",
+  "name": "Calque — Live PR Design Review",
   "version": "0.2.0",
   "description": "Annotate preview deployments directly on the DOM, replay UI interactions, capture frame drops, and sync threads to GitHub Pull Requests with zero backend.",
   "permissions": [
@@ -19,7 +19,7 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "PinPR — PR Design Review",
+    "default_title": "Calque — PR Design Review",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",

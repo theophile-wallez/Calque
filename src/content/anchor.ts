@@ -163,7 +163,8 @@ function parsePinPrSourceAttr(raw: string): DebugSourceInfo | undefined {
 function readDebugSourceFromDom(element: Element): DebugSourceInfo | undefined {
   let current: Element | null = element;
   while (current) {
-    const attr = current.getAttribute('data-pinpr-source');
+    const attr =
+      current.getAttribute('data-calque-source') ?? current.getAttribute('data-pinpr-source');
     if (attr) {
       const parsed = parsePinPrSourceAttr(attr);
       if (parsed) return parsed;

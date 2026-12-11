@@ -302,7 +302,7 @@ export class GithubClient {
     if (!latest) {
       throw new GithubApiError(
         404,
-        `PinPR comment ${commentId} was not found or is no longer a valid PinPR thread`
+        `Calque comment ${commentId} was not found or is no longer a valid Calque thread`
       );
     }
 

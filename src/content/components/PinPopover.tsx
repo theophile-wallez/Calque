@@ -947,7 +947,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
               className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
               style={{ minWidth: 88 }}
               onClick={handleCopyLink}
-              title="Copy deep link (#pinpr=...) to share this pin"
+              title="Copy deep link (#calque=...) to share this pin"
             >
               <MorphLabel stateKey={copiedLink ? 'copied' : 'idle'}>
                 {copiedLink ? (

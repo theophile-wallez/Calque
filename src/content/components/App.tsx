@@ -473,7 +473,7 @@ class PinPrErrorBoundary extends React.Component<
   }
 
   override componentDidCatch(error: Error, info: React.ErrorInfo): void {
-    console.error('[PinPR] Overlay render error:', error, info);
+    console.error('[Calque] Overlay render error:', error, info);
   }
 
   override render(): React.ReactNode {
@@ -482,7 +482,7 @@ class PinPrErrorBoundary extends React.Component<
         <div className="pinpr-root" data-pinpr-ui="true">
           <div className="pinpr-error-fallback" role="alert">
             <AlertCircle size={15} style={{ color: 'var(--pinpr-red)', flexShrink: 0 }} />
-            <span>PinPR encountered an error</span>
+            <span>Calque encountered an error</span>
             <button
               type="button"
               className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm"
@@ -2268,7 +2268,7 @@ const AppInner: React.FC<AppProps> = ({
       const ok = await copyTextToClipboard(deepLink);
       pushSonner({
         title: ok ? 'Deep link copied' : 'Could not access clipboard',
-        description: ok ? `#pinpr=${pin.id}` : undefined,
+        description: ok ? `#calque=${pin.id}` : undefined,
         tone: ok ? 'success' : 'error',
         ttlMs: 3000,
       });
@@ -2397,7 +2397,7 @@ const AppInner: React.FC<AppProps> = ({
     handleSelectPin(pin);
   };
 
-  // ==================== Deep Link (#pinpr=<id>) Auto-Open ====================
+  // ==================== Deep Link (#calque=<id>) Auto-Open ====================
 
   useEffect(() => {
     const hashPinId = extractPinIdFromHash(window.location.hash);
@@ -2423,7 +2423,7 @@ const AppInner: React.FC<AppProps> = ({
     const targetRoute = normalizeRoute(targetPin.anchor.route || targetPin.context.route || '/');
     if (targetRoute !== currentRoute) {
       try {
-        window.history.pushState({}, '', `${targetRoute}#pinpr=${encodeURIComponent(hashPinId)}`);
+        window.history.pushState({}, '', `${targetRoute}#calque=${encodeURIComponent(hashPinId)}`);
         window.dispatchEvent(new PopStateEvent('popstate'));
         setCurrentRoute(targetRoute);
       } catch {

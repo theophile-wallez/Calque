@@ -107,7 +107,7 @@ describe('Security, MV3 & Hardening invariants', () => {
         },
       };
 
-      const rawComment = `Evil comment\n\n<!-- pinpr:v1\n${JSON.stringify(maliciousPayload)}\n-->`;
+      const rawComment = `Evil comment\n\n<!-- calque:v1\n${JSON.stringify(maliciousPayload)}\n-->`;
       const parsed = await parsePinComment(rawComment, {
         githubCommentId: 901,
         githubCommentUrl: 'https://github.com/acme/web-app/pull/42#issuecomment-901',
@@ -232,7 +232,7 @@ describe('Security, MV3 & Hardening invariants', () => {
   });
 
   describe('URL matching & path traversal defense', () => {
-    it('matches default path and query URL rules even with #pinpr=<id> deep-link hashes', () => {
+    it('matches default path and query URL rules even with #calque=<id> deep-link hashes', () => {
       const rules = DEFAULT_URL_RULES.map((r) => ({
         ...r,
         defaultOwner: 'acme',
@@ -240,13 +240,13 @@ describe('Security, MV3 & Hardening invariants', () => {
       }));
 
       const pathMatch = matchUrlToPr(
-        'https://preview.example.com/pr/1234#pinpr=abc-123',
+        'https://preview.example.com/pr/1234#calque=abc-123',
         rules
       );
       expect(pathMatch.pr).toEqual({ owner: 'acme', repo: 'web-app', prNumber: 1234 });
 
       const queryMatch = matchUrlToPr(
-        'https://preview.example.com/settings?pr=5678#pinpr=xyz-999',
+        'https://preview.example.com/settings?pr=5678#calque=xyz-999',
         rules
       );
       expect(queryMatch.pr).toEqual({ owner: 'acme', repo: 'web-app', prNumber: 5678 });

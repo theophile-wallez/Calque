@@ -56,9 +56,9 @@ jobs:
       - name: Upload Chrome extension artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pinpr-chrome-extension
+          name: calque-chrome-extension
           path: |
-            artifacts/pinpr-chrome-*.zip
+            artifacts/calque-chrome-*.zip
             artifacts/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 30

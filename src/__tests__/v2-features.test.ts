@@ -309,7 +309,7 @@ describe('v0.2 features', () => {
       expect(parsedBody.variables.input.teamId).toBe('team-1');
       expect(parsedBody.variables.input.title).toContain('[Design]');
       expect(parsedBody.variables.input.description).toContain('src/components/RoleDropdown.tsx:92');
-      expect(parsedBody.variables.input.description).toContain('#pinpr=pin-v2-001');
+      expect(parsedBody.variables.input.description).toContain('#calque=pin-v2-001');
       expect(parsedBody.variables.input.description).toContain('Area selection');
     });
 

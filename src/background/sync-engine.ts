@@ -352,7 +352,7 @@ export class SyncEngine {
     const token = settings.githubToken.trim();
     if (!token) {
       throw new Error(
-        'GitHub token is not configured. Open PinPR settings to add a Personal Access Token.'
+        'GitHub token is not configured. Open Calque settings to add a Personal Access Token.'
       );
     }
     return new GithubClient(token, this.fetchImpl);

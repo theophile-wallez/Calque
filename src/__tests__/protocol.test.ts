@@ -3,6 +3,10 @@ import {
   buildIdeUrl,
   buildLinearPrefillUrl,
   buildPinDeepLink,
+  CALQUE_MARKER_END,
+  CALQUE_MARKER_START,
+  CALQUE_REPLY_MARKER_PREFIX,
+  CALQUE_STATUS_MARKER_PREFIX,
   extractPinIdFromHash,
   foldPinComments,
   formatAllPinsForAiAgent,
@@ -129,8 +133,13 @@ describe('protocol', () => {
 
     const markdown = await serializePinComment(original);
 
-    expect(markdown).toContain(PINPR_MARKER_START);
-    expect(markdown).toContain(PINPR_MARKER_END);
+    expect(markdown).toContain(CALQUE_MARKER_START);
+    expect(markdown).toContain('<!-- calque:v1');
+    expect(markdown).toContain(CALQUE_MARKER_END);
+    expect(PINPR_MARKER_START).toBe(CALQUE_MARKER_START);
+    expect(PINPR_MARKER_END).toBe(CALQUE_MARKER_END);
+    expect(PINPR_REPLY_MARKER_PREFIX).toBe(CALQUE_REPLY_MARKER_PREFIX);
+    expect(PINPR_STATUS_MARKER_PREFIX).toBe(CALQUE_STATUS_MARKER_PREFIX);
     expect(markdown).toContain('Reproduction steps (2)');
     expect(markdown).toContain('Motion profile:');
     expect(markdown).toContain('5 dropped frames');
@@ -242,7 +251,7 @@ describe('protocol', () => {
       });
 
       const report = formatAllPinsForAiAgent([resolvedPin, openPin], pr);
-      expect(report).toContain('mistralai/dashboard#71013');
+      expect(report).toContain('# Calque Design Review Feedback — mistralai/dashboard#71013');
       expect(report).toContain('Total pins: 2 (1 open, 1 resolved)');
       expect(report.indexOf('Still open issue')).toBeLessThan(report.indexOf('Already fixed'));
 
@@ -421,20 +430,84 @@ describe('protocol', () => {
       });
     });
 
-    it('builds and extracts PinPR deep-link hashes', () => {
+    it('builds and extracts Calque deep-link hashes (and remains backwards-compatible with #pinpr=)', () => {
       const link = buildPinDeepLink(
         'https://pr-42.preview.example.com/members?tab=active#old-section',
         'pin-abc/123'
       );
       expect(link).toBe(
-        'https://pr-42.preview.example.com/members?tab=active#pinpr=pin-abc%2F123'
+        'https://pr-42.preview.example.com/members?tab=active#calque=pin-abc%2F123'
       );
 
       const parsedHash = new URL(link).hash;
       expect(extractPinIdFromHash(parsedHash)).toBe('pin-abc/123');
+      expect(extractPinIdFromHash('#calque=pin-xyz&foo=bar')).toBe('pin-xyz');
+      expect(extractPinIdFromHash('#pinpr=legacy-pin-42')).toBe('legacy-pin-42');
       expect(extractPinIdFromHash('#pinpr=pin-xyz&foo=bar')).toBe('pin-xyz');
       expect(extractPinIdFromHash('#other-anchor')).toBeNull();
       expect(extractPinIdFromHash('')).toBeNull();
+    });
+
+    it('parses and folds legacy <!-- pinpr:v1 -->, pinpr:reply-to, and pinpr:status-for comments cleanly', async () => {
+      const legacyPin = makeSamplePin({
+        id: 'legacy-pin-001',
+        body: 'Legacy PinPR feedback',
+        replies: [],
+        updatedAt: '2026-12-10T10:00:00.000Z',
+      });
+      const legacyPayload = { v: 1, ...legacyPin };
+      const legacyParentComment = `🟠 **Open** · \`Design\`\n\nLegacy PinPR feedback\n\n<!-- pinpr:v1\n${JSON.stringify(legacyPayload)}\n-->`;
+
+      const parsedLegacyParent = await parsePinComment(legacyParentComment);
+      expect(parsedLegacyParent).not.toBeNull();
+      expect(parsedLegacyParent?.id).toBe('legacy-pin-001');
+      expect(parsedLegacyParent?.body).toBe(legacyPin.body);
+
+      const legacyReply: PinReply = {
+        id: 'legacy-rep-1',
+        author: 'bob',
+        body: 'Legacy fallback reply',
+        createdAt: '2026-12-10T10:30:00.000Z',
+      };
+      const legacyReplyComment = `> **PinPR reply**\n\n<!-- pinpr:reply-to:legacy-pin-001\n${JSON.stringify(legacyReply)}\n-->`;
+      expect(parseFallbackComment(legacyReplyComment)).toEqual({
+        kind: 'reply',
+        pinId: 'legacy-pin-001',
+        reply: legacyReply,
+      });
+
+      const legacyStatusComment = `> **PinPR update**\n\n<!-- pinpr:status-for:legacy-pin-001\n${JSON.stringify({
+        pinId: 'legacy-pin-001',
+        status: 'fixed',
+        actor: 'bob',
+        updatedAt: '2026-12-10T11:00:00.000Z',
+        commitSha: 'deadbee',
+      })}\n-->`;
+      expect(parseFallbackComment(legacyStatusComment)).toEqual({
+        kind: 'status',
+        patch: {
+          pinId: 'legacy-pin-001',
+          status: 'fixed',
+          actor: 'bob',
+          updatedAt: '2026-12-10T11:00:00.000Z',
+          commitSha: 'deadbee',
+        },
+      });
+
+      const folded = await foldPinComments(
+        [
+          { id: 1, html_url: 'https://github.com/mistralai/dashboard/pull/71013#issuecomment-1', body: legacyParentComment, user: { login: 'alice' } },
+          { id: 2, html_url: 'https://github.com/mistralai/dashboard/pull/71013#issuecomment-2', body: legacyReplyComment, user: { login: 'bob' } },
+          { id: 3, html_url: 'https://github.com/mistralai/dashboard/pull/71013#issuecomment-3', body: legacyStatusComment, user: { login: 'bob' } },
+        ],
+        { owner: 'mistralai', repo: 'dashboard', prNumber: 71013 }
+      );
+      expect(folded).toHaveLength(1);
+      expect(folded[0]?.id).toBe('legacy-pin-001');
+      expect(folded[0]?.status).toBe('fixed');
+      expect(folded[0]?.fixedCommitSha).toBe('deadbee');
+      expect(folded[0]?.replies).toHaveLength(1);
+      expect(folded[0]?.replies[0]?.id).toBe('legacy-rep-1');
     });
 
     it('builds IDE URLs for cursor, vscode, and zed schemes', () => {
@@ -464,7 +537,7 @@ describe('protocol', () => {
       expect(slugParams.get('title')).toContain('[Design]');
       expect(slugParams.get('description')).toContain('src/components/InviteModal.tsx:31');
       expect(slugParams.get('description')).toContain('Area selection');
-      expect(slugParams.get('description')).toContain('#pinpr=pin-uuid-001');
+      expect(slugParams.get('description')).toContain('#calque=pin-uuid-001');
 
       const withoutSlug = buildLinearPrefillUrl(pin);
       expect(withoutSlug.startsWith('https://linear.app/new?')).toBe(true);

@@ -168,7 +168,7 @@ describe('GithubClient', () => {
     expect(url).toBe('https://api.github.com/repos/mistralai/dashboard/issues/71013/comments');
     expect(init?.method).toBe('POST');
     const parsedPayload = JSON.parse(String(init?.body)) as { body: string };
-    expect(parsedPayload.body).toContain('<!-- pinpr:v1');
+    expect(parsedPayload.body).toContain('<!-- calque:v1');
   });
 
   it('updatePinComment performs optimistic fetch-and-merge before PATCHing', async () => {
