@@ -1178,7 +1178,7 @@ const AppInner: React.FC<AppProps> = ({
       }
       setSyncError(undefined);
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         try {
           const loaded = await getDemoPins(targetPr);
           const now = new Date().toISOString();
@@ -1273,7 +1273,7 @@ const AppInner: React.FC<AppProps> = ({
       return;
     }
 
-    if (standalone || pr.isDemo) {
+    if (standalone) {
       setPendingPins(readStandalonePendingPins(pr));
       return;
     }
@@ -2595,7 +2595,7 @@ const AppInner: React.FC<AppProps> = ({
         const optimisticCount = pendingPinsRef.current.length + 1;
         setPendingPins((prev) => [...prev, stagedPin]);
 
-        if (standalone || targetPr.isDemo) {
+        if (standalone) {
           const current = readStandalonePendingPins(targetPr);
           const nextPending = [...current, stagedPin];
           writeStandalonePendingPins(targetPr, nextPending);
@@ -2656,7 +2656,7 @@ const AppInner: React.FC<AppProps> = ({
       });
       setActivePinId(newPin.id);
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         try {
           const current = await getDemoPins(targetPr);
           const nextPins = [...current, newPin];
@@ -2737,7 +2737,7 @@ const AppInner: React.FC<AppProps> = ({
 
       setPendingPins((prev) => prev.map((p) => (p.id === normalized.id ? normalized : p)));
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         const current = readStandalonePendingPins(targetPr);
         const nextPending = current.some((p) => p.id === normalized.id)
           ? current.map((p) => (p.id === normalized.id ? normalized : p))
@@ -2780,7 +2780,7 @@ const AppInner: React.FC<AppProps> = ({
       });
 
       try {
-        if (standalone || targetPr.isDemo) {
+        if (standalone) {
           const current = readStandalonePendingPins(targetPr);
           const nextPending = current.filter((p) => p.id !== pinId);
           writeStandalonePendingPins(targetPr, nextPending);
@@ -2825,7 +2825,7 @@ const AppInner: React.FC<AppProps> = ({
     setReviewItemErrors({});
 
     try {
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         writeStandalonePendingPins(targetPr, []);
         setPendingPins([]);
         setReviewPopoverOpen(false);
@@ -2870,7 +2870,7 @@ const AppInner: React.FC<AppProps> = ({
       });
 
       try {
-        if (standalone || targetPr.isDemo) {
+        if (standalone) {
           const now = new Date().toISOString();
           const publishedPin: PinThread = { ...stripPendingFlag(pin), updatedAt: now };
           const currentPublished = await getDemoPins(targetPr);
@@ -2961,7 +2961,7 @@ const AppInner: React.FC<AppProps> = ({
       setReviewItemErrors({});
 
       try {
-        if (standalone || targetPr.isDemo) {
+        if (standalone) {
           const now = new Date().toISOString();
           const publishedBatch = staged.map((p) => ({ ...stripPendingFlag(p), updatedAt: now }));
           const currentPublished = await getDemoPins(targetPr);
@@ -3101,7 +3101,7 @@ const AppInner: React.FC<AppProps> = ({
         return next;
       });
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         try {
           const current = await getDemoPins(targetPr);
           const nextPins = current.map((p) =>
@@ -3223,7 +3223,7 @@ const AppInner: React.FC<AppProps> = ({
         return next;
       });
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         try {
           const current = await getDemoPins(targetPr);
           const nextPins = current.map((p) => (p.id === pin.id ? applyStatus(p) : p));
@@ -3326,7 +3326,7 @@ const AppInner: React.FC<AppProps> = ({
         return next;
       });
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         try {
           const current = await getDemoPins(targetPr);
           const nextPins = current.map((p) => (p.id === pin.id ? applyDrawing(p) : p));
@@ -3382,7 +3382,7 @@ const AppInner: React.FC<AppProps> = ({
         return next;
       });
 
-      if (standalone || targetPr.isDemo) {
+      if (standalone) {
         try {
           const current = await getDemoPins(targetPr);
           const nextPins = current.filter((p) => p.id !== pin.id);

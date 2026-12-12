@@ -38,8 +38,13 @@ function getLocalStorage(): Storage | null {
 
 async function readKey<T>(key: string): Promise<T | undefined> {
   if (hasChromeStorage()) {
-    const result = await chrome.storage.local.get(key);
-    return result[key] as T | undefined;
+    try {
+      const result = await chrome.storage.local.get(key);
+      return result[key] as T | undefined;
+    } catch {
+      // Content scripts cannot access chrome.storage.local when setAccessLevel is TRUSTED_CONTEXTS.
+      // Fall back to localStorage / in-memory storage instead of throwing an uncaught rejection.
+    }
   }
 
   if (memoryFallback.has(key)) {
@@ -75,8 +80,13 @@ async function readKey<T>(key: string): Promise<T | undefined> {
 
 async function writeKey<T>(key: string, value: T): Promise<void> {
   if (hasChromeStorage()) {
-    await chrome.storage.local.set({ [key]: value });
-    return;
+    try {
+      await chrome.storage.local.set({ [key]: value });
+      return;
+    } catch {
+      // Content scripts cannot access chrome.storage.local when setAccessLevel is TRUSTED_CONTEXTS.
+      // Fall back to localStorage / in-memory storage instead of throwing an uncaught rejection.
+    }
   }
 
   const serialized = JSON.stringify(value);

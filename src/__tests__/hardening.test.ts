@@ -15,7 +15,7 @@ import {
   serializeReplyFallbackComment,
   serializeStatusFallbackComment,
 } from '../shared/protocol';
-import { saveSettings } from '../shared/storage';
+import { getDemoPins, saveDemoPins, saveSettings } from '../shared/storage';
 import { DEFAULT_URL_RULES, type PinThread, type PrRef } from '../shared/types';
 import { matchUrlToPr, parsePrInput } from '../shared/url-matcher';
 
@@ -388,6 +388,39 @@ describe('Security, MV3 & Hardening invariants', () => {
       setPageTimeScale(1);
       expect(getPageTimeScale()).toBe(1);
       expect(performance.now).toBe(nativePerfNow);
+    });
+  });
+
+  describe('Storage access fallback when TRUSTED_CONTEXTS blocks content scripts', () => {
+    it('falls back cleanly instead of throwing when chrome.storage.local rejects access', async () => {
+      const origChrome = (globalThis as Record<string, unknown>).chrome;
+      const demoPr: PrRef = { owner: 'acme', repo: 'sandbox', prNumber: 99, isDemo: true };
+      const pin = makePin({ id: 'pin-restricted-storage', pr: demoPr });
+
+      (globalThis as Record<string, unknown>).chrome = {
+        storage: {
+          local: {
+            get: vi.fn().mockRejectedValue(
+              new Error('Access to storage is not allowed from this context.')
+            ),
+            set: vi.fn().mockRejectedValue(
+              new Error('Access to storage is not allowed from this context.')
+            ),
+          },
+        },
+      };
+
+      try {
+        await expect(saveDemoPins(demoPr, [pin])).resolves.toBeUndefined();
+        const loaded = await getDemoPins(demoPr);
+        expect(loaded.map((p) => p.id)).toEqual(['pin-restricted-storage']);
+      } finally {
+        if (origChrome === undefined) {
+          delete (globalThis as Record<string, unknown>).chrome;
+        } else {
+          (globalThis as Record<string, unknown>).chrome = origChrome;
+        }
+      }
     });
   });
 });
