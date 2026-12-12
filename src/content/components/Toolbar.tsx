@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
+  AlertCircle,
   ArrowUpRight,
   Circle,
   Clock,
@@ -57,6 +58,9 @@ export interface ToolbarProps {
   pendingPins: PinThread[];
   submittingReview: boolean;
   reviewPopoverOpen: boolean;
+  reviewError?: string | null;
+  reviewItemErrors?: Record<string, string>;
+  onDismissReviewError?: () => void;
   onToggleReviewPopover: () => void;
   onSubmitReview: (summaryNote: string) => void;
   onPostSinglePending: (pin: PinThread) => void;
@@ -158,6 +162,9 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   pendingPins,
   submittingReview,
   reviewPopoverOpen,
+  reviewError,
+  reviewItemErrors,
+  onDismissReviewError,
   onToggleReviewPopover,
   onSubmitReview,
   onPostSinglePending,
@@ -642,12 +649,13 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                 {pendingPins.map((pin) => {
                   const routeLabel = pin.anchor.route || pin.context.route || '/';
                   const drawing = pin.anchor.drawing;
+                  const itemError = reviewItemErrors?.[pin.id];
                   return (
                     <div
                       key={pin.id}
                       role="button"
                       tabIndex={0}
-                      className="calque-review-item"
+                      className={`calque-review-item ${itemError ? 'calque-review-item--error' : ''}`}
                       onClick={() => onSelectPendingPin(pin)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -683,6 +691,12 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                           )}
                         </div>
                         <div className="calque-review-snippet">{pin.body}</div>
+                        {itemError && (
+                          <div className="calque-review-item-error" role="alert">
+                            <AlertCircle size={11} style={{ flexShrink: 0 }} />
+                            <span>{itemError}</span>
+                          </div>
+                        )}
                       </div>
 
                       <div className="calque-review-row-actions">
@@ -719,6 +733,23 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
               </div>
 
               <div className="calque-review-summary-wrap">
+                {reviewError && (
+                  <div className="calque-review-error-banner" role="alert">
+                    <AlertCircle size={13} style={{ flexShrink: 0, marginTop: 1 }} />
+                    <span className="calque-review-error-text">{reviewError}</span>
+                    {onDismissReviewError && (
+                      <button
+                        type="button"
+                        className="calque-review-error-close"
+                        onClick={onDismissReviewError}
+                        aria-label="Dismiss error"
+                        title="Dismiss"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   className="calque-review-textarea"

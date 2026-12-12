@@ -4066,6 +4066,60 @@ export const PINPR_STYLES = /* css */ `
   }
 }
 
+.calque-review-item--error {
+  border-color: rgba(239, 68, 68, 0.42);
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.calque-review-item-error {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: #fca5a5;
+}
+
+.calque-review-error-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: rgba(239, 68, 68, 0.13);
+  border: 1px solid rgba(239, 68, 68, 0.42);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.calque-review-error-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.calque-review-error-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: #fca5a5;
+  flex-shrink: 0;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-review-error-close:hover {
+    background: rgba(239, 68, 68, 0.24);
+    color: #ffffff;
+  }
+}
+
 .calque-review-summary-wrap {
   padding: 10px 14px;
   border-top: 1px solid var(--border-subtle);

@@ -348,6 +348,14 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+function formatRuntimeError(raw: string): string {
+  const msg = raw.trim();
+  if (/extension context invalidated/i.test(msg)) {
+    return 'Calque was updated or reloaded — refresh this tab to reconnect.';
+  }
+  return msg || 'Unexpected extension error';
+}
+
 async function sendRuntimeMessage<T extends object>(
   msg: RuntimeMessage
 ): Promise<({ ok: true } & T) | { ok: false; error: string; status?: number }> {
@@ -356,17 +364,28 @@ async function sendRuntimeMessage<T extends object>(
       chrome.runtime.sendMessage(msg, (response: unknown) => {
         const lastErr = chrome.runtime.lastError;
         if (lastErr) {
-          resolve({ ok: false, error: lastErr.message ?? 'Extension communication error' });
+          resolve({
+            ok: false,
+            error: formatRuntimeError(lastErr.message ?? 'Extension communication error'),
+          });
           return;
         }
         if (response && typeof response === 'object' && 'ok' in response) {
-          resolve(response as ({ ok: true } & T) | { ok: false; error: string; status?: number });
+          const typed = response as
+            | ({ ok: true } & T)
+            | { ok: false; error: string; status?: number };
+          if (!typed.ok) {
+            resolve({ ...typed, error: formatRuntimeError(typed.error) });
+            return;
+          }
+          resolve(typed);
           return;
         }
         resolve({ ok: false, error: 'Empty response from background service worker' });
       });
     } catch (err) {
-      resolve({ ok: false, error: err instanceof Error ? err.message : String(err) });
+      const raw = err instanceof Error ? err.message : String(err);
+      resolve({ ok: false, error: formatRuntimeError(raw) });
     }
   });
 }
@@ -695,6 +714,8 @@ const AppInner: React.FC<AppProps> = ({
   pendingPinsRef.current = pendingPins;
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewPopoverOpen, setReviewPopoverOpen] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+  const [reviewItemErrors, setReviewItemErrors] = useState<Record<string, string>>({});
   const prevPinsRef = useRef<PinThread[] | null>(null);
   const initializedPrKeyRef = useRef<string | null>(null);
 
@@ -1276,6 +1297,8 @@ const AppInner: React.FC<AppProps> = ({
   useEffect(() => {
     if (pendingPins.length === 0) {
       setReviewPopoverOpen(false);
+      setReviewError(null);
+      setReviewItemErrors({});
     }
   }, [pendingPins.length]);
 
@@ -2634,16 +2657,29 @@ const AppInner: React.FC<AppProps> = ({
       setActivePinId(newPin.id);
 
       if (standalone || targetPr.isDemo) {
-        const current = await getDemoPins(targetPr);
-        const nextPins = [...current, newPin];
-        await saveDemoPins(targetPr, nextPins);
-        prevPinsRef.current = nextPins;
-        initializedPrKeyRef.current = prKey(targetPr);
-        setPins(nextPins);
-        setLastSyncedAt(now);
-        setSyncStatus('synced');
-        broadcastDemoPins(targetPr, nextPins, now);
-        pushToast('Pin saved & synced across tabs', 'success');
+        try {
+          const current = await getDemoPins(targetPr);
+          const nextPins = [...current, newPin];
+          await saveDemoPins(targetPr, nextPins);
+          prevPinsRef.current = nextPins;
+          initializedPrKeyRef.current = prKey(targetPr);
+          setPins(nextPins);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPins, now);
+          pushToast('Pin saved & synced across tabs', 'success');
+        } catch (err) {
+          const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+          setPins((prev) => {
+            const reverted = prev.filter((p) => p.id !== newPin.id);
+            prevPinsRef.current = reverted;
+            return reverted;
+          });
+          setActivePinId(null);
+          setSyncStatus('error');
+          setSyncError(msg);
+          pushToast(`Failed to save pin: ${msg}`, 'error', 5000);
+        }
         return;
       }
 
@@ -2732,30 +2768,47 @@ const AppInner: React.FC<AppProps> = ({
       const targetPr =
         pr ?? pendingPinsRef.current.find((p) => p.id === pinId)?.pr ?? DEFAULT_DEMO_PR;
 
+      const prevPending = pendingPinsRef.current;
       setActivePinId((prev) => (prev === pinId ? null : prev));
       setPendingPins((prev) => prev.filter((p) => p.id !== pinId));
-
-      if (standalone || targetPr.isDemo) {
-        const current = readStandalonePendingPins(targetPr);
-        const nextPending = current.filter((p) => p.id !== pinId);
-        writeStandalonePendingPins(targetPr, nextPending);
-        setPendingPins(nextPending);
-        broadcastDemoPending(targetPr, nextPending);
-        pushToast('Draft discarded', 'info', 2400);
-        return;
-      }
-
-      const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
-        type: 'DELETE_PENDING_PIN',
-        pr: targetPr,
-        pinId,
+      setReviewError(null);
+      setReviewItemErrors((prev) => {
+        if (!(pinId in prev)) return prev;
+        const next = { ...prev };
+        delete next[pinId];
+        return next;
       });
 
-      if (res.ok) {
-        setPendingPins(markAsPending(res.pendingPins));
-        pushToast('Draft discarded', 'info', 2400);
-      } else {
-        pushToast(`Failed to discard draft: ${res.error}`, 'error', 4000);
+      try {
+        if (standalone || targetPr.isDemo) {
+          const current = readStandalonePendingPins(targetPr);
+          const nextPending = current.filter((p) => p.id !== pinId);
+          writeStandalonePendingPins(targetPr, nextPending);
+          setPendingPins(nextPending);
+          broadcastDemoPending(targetPr, nextPending);
+          pushToast('Draft discarded', 'info', 2400);
+          return;
+        }
+
+        const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+          type: 'DELETE_PENDING_PIN',
+          pr: targetPr,
+          pinId,
+        });
+
+        if (res.ok) {
+          setPendingPins(markAsPending(res.pendingPins));
+          pushToast('Draft discarded', 'info', 2400);
+        } else {
+          setPendingPins(prevPending);
+          setReviewError(res.error);
+          pushToast(`Failed to discard draft: ${res.error}`, 'error', 4500);
+        }
+      } catch (err) {
+        const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+        setPendingPins(prevPending);
+        setReviewError(msg);
+        pushToast(`Failed to discard draft: ${msg}`, 'error', 4500);
       }
     },
     [pr, standalone, broadcastDemoPending, pushToast]
@@ -2765,28 +2818,41 @@ const AppInner: React.FC<AppProps> = ({
     const targetPr = pr ?? pendingPinsRef.current[0]?.pr;
     if (!targetPr) return;
 
-    const pendingIds = new Set(pendingPinsRef.current.map((p) => p.id));
+    const prevPending = pendingPinsRef.current;
+    const pendingIds = new Set(prevPending.map((p) => p.id));
     setActivePinId((prev) => (prev && pendingIds.has(prev) ? null : prev));
-    setReviewPopoverOpen(false);
-    setPendingPins([]);
+    setReviewError(null);
+    setReviewItemErrors({});
 
-    if (standalone || targetPr.isDemo) {
-      writeStandalonePendingPins(targetPr, []);
-      broadcastDemoPending(targetPr, []);
-      pushToast('Discarded all pending drafts', 'info', 2600);
-      return;
-    }
+    try {
+      if (standalone || targetPr.isDemo) {
+        writeStandalonePendingPins(targetPr, []);
+        setPendingPins([]);
+        setReviewPopoverOpen(false);
+        broadcastDemoPending(targetPr, []);
+        pushToast('Discarded all pending drafts', 'info', 2600);
+        return;
+      }
 
-    const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
-      type: 'CLEAR_PENDING_PINS',
-      pr: targetPr,
-    });
+      const res = await sendRuntimeMessage<{ pendingPins: PinThread[] }>({
+        type: 'CLEAR_PENDING_PINS',
+        pr: targetPr,
+      });
 
-    if (res.ok) {
-      setPendingPins(markAsPending(res.pendingPins));
-      pushToast('Discarded all pending drafts', 'info', 2600);
-    } else {
-      pushToast(`Failed to clear drafts: ${res.error}`, 'error', 4000);
+      if (res.ok) {
+        setPendingPins(markAsPending(res.pendingPins));
+        setReviewPopoverOpen(false);
+        pushToast('Discarded all pending drafts', 'info', 2600);
+      } else {
+        setPendingPins(prevPending);
+        setReviewError(res.error);
+        pushToast(`Failed to clear drafts: ${res.error}`, 'error', 4500);
+      }
+    } catch (err) {
+      const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+      setPendingPins(prevPending);
+      setReviewError(msg);
+      pushToast(`Failed to clear drafts: ${msg}`, 'error', 4500);
     }
   }, [pr, standalone, broadcastDemoPending, pushToast]);
 
@@ -2795,6 +2861,13 @@ const AppInner: React.FC<AppProps> = ({
       if (submittingReview) return;
       const targetPr = pr ?? pin.pr;
       setSubmittingReview(true);
+      setReviewError(null);
+      setReviewItemErrors((prev) => {
+        if (!(pin.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[pin.id];
+        return next;
+      });
 
       try {
         if (standalone || targetPr.isDemo) {
@@ -2838,11 +2911,10 @@ const AppInner: React.FC<AppProps> = ({
           setPendingPins(markAsPending(res.pendingPins));
 
           if (res.failed.length > 0) {
-            pushToast(
-              `Failed to post comment: ${res.failed[0]?.error ?? 'Unknown error'}`,
-              'error',
-              4500
-            );
+            const errMsg = formatRuntimeError(res.failed[0]?.error ?? 'Unknown error');
+            setReviewError(errMsg);
+            setReviewItemErrors((prev) => ({ ...prev, [pin.id]: errMsg }));
+            pushToast(`Failed to post comment: ${errMsg}`, 'error', 5000);
           } else {
             pushToast('Posted comment to PR', 'success');
             if (settingsRef.current.soundNotifications) {
@@ -2852,8 +2924,17 @@ const AppInner: React.FC<AppProps> = ({
         } else {
           setSyncStatus('error');
           setSyncError(res.error);
-          pushToast(`Failed to post comment: ${res.error}`, 'error', 4500);
+          setReviewError(res.error);
+          setReviewItemErrors((prev) => ({ ...prev, [pin.id]: res.error }));
+          pushToast(`Failed to post comment: ${res.error}`, 'error', 5000);
         }
+      } catch (err) {
+        const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+        setSyncStatus('error');
+        setSyncError(msg);
+        setReviewError(msg);
+        setReviewItemErrors((prev) => ({ ...prev, [pin.id]: msg }));
+        pushToast(`Failed to post comment: ${msg}`, 'error', 5000);
       } finally {
         setSubmittingReview(false);
       }
@@ -2876,6 +2957,8 @@ const AppInner: React.FC<AppProps> = ({
 
       const trimmedNote = summaryNote.trim();
       setSubmittingReview(true);
+      setReviewError(null);
+      setReviewItemErrors({});
 
       try {
         if (standalone || targetPr.isDemo) {
@@ -2940,28 +3023,48 @@ const AppInner: React.FC<AppProps> = ({
             if (settingsRef.current.soundNotifications) {
               playPinNotificationSound('resolved');
             }
-          } else if (submittedCount > 0) {
-            pushSonner({
-              title: `Submitted ${submittedCount} ${
-                submittedCount === 1 ? 'comment' : 'comments'
-              } — ${failedCount} failed and stayed in drafts`,
-              description: res.failed[0]?.error,
-              tone: 'accent',
-              ttlMs: 6000,
-            });
           } else {
-            pushSonner({
-              title: 'Failed to submit review',
-              description: res.failed[0]?.error ?? 'All comments stayed in drafts.',
-              tone: 'error',
-              ttlMs: 5500,
-            });
+            const perItemErrors: Record<string, string> = {};
+            for (const f of res.failed) {
+              perItemErrors[f.pinId] = formatRuntimeError(f.error);
+            }
+            const firstErr = formatRuntimeError(res.failed[0]?.error ?? 'Failed to post review.');
+            setReviewItemErrors(perItemErrors);
+            setReviewError(
+              submittedCount > 0
+                ? `${submittedCount} posted, ${failedCount} failed: ${firstErr}`
+                : firstErr
+            );
+            if (submittedCount > 0) {
+              pushSonner({
+                title: `Submitted ${submittedCount} ${
+                  submittedCount === 1 ? 'comment' : 'comments'
+                } — ${failedCount} failed and stayed in drafts`,
+                description: firstErr,
+                tone: 'accent',
+                ttlMs: 6000,
+              });
+            } else {
+              pushSonner({
+                title: 'Failed to submit review',
+                description: firstErr,
+                tone: 'error',
+                ttlMs: 5500,
+              });
+            }
           }
         } else {
           setSyncStatus('error');
           setSyncError(res.error);
-          pushToast(`Failed to submit review: ${res.error}`, 'error', 5000);
+          setReviewError(res.error);
+          pushToast(`Failed to submit review: ${res.error}`, 'error', 5500);
         }
+      } catch (err) {
+        const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+        setSyncStatus('error');
+        setSyncError(msg);
+        setReviewError(msg);
+        pushToast(`Failed to submit review: ${msg}`, 'error', 5500);
       } finally {
         setSubmittingReview(false);
       }
@@ -2999,16 +3102,21 @@ const AppInner: React.FC<AppProps> = ({
       });
 
       if (standalone || targetPr.isDemo) {
-        const current = await getDemoPins(targetPr);
-        const nextPins = current.map((p) =>
-          p.id === pin.id ? { ...p, replies: [...p.replies, reply], updatedAt: now } : p
-        );
-        await saveDemoPins(targetPr, nextPins);
-        prevPinsRef.current = nextPins;
-        setPins(nextPins);
-        setLastSyncedAt(now);
-        setSyncStatus('synced');
-        broadcastDemoPins(targetPr, nextPins, now);
+        try {
+          const current = await getDemoPins(targetPr);
+          const nextPins = current.map((p) =>
+            p.id === pin.id ? { ...p, replies: [...p.replies, reply], updatedAt: now } : p
+          );
+          await saveDemoPins(targetPr, nextPins);
+          prevPinsRef.current = nextPins;
+          setPins(nextPins);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPins, now);
+        } catch (err) {
+          const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+          pushToast(`Failed to save reply: ${msg}`, 'error', 5000);
+        }
         return;
       }
 
@@ -3116,15 +3224,20 @@ const AppInner: React.FC<AppProps> = ({
       });
 
       if (standalone || targetPr.isDemo) {
-        const current = await getDemoPins(targetPr);
-        const nextPins = current.map((p) => (p.id === pin.id ? applyStatus(p) : p));
-        await saveDemoPins(targetPr, nextPins);
-        prevPinsRef.current = nextPins;
-        setPins(nextPins);
-        setLastSyncedAt(now);
-        setSyncStatus('synced');
-        broadcastDemoPins(targetPr, nextPins, now);
-        pushToast(statusToastLabel, statusToastTone);
+        try {
+          const current = await getDemoPins(targetPr);
+          const nextPins = current.map((p) => (p.id === pin.id ? applyStatus(p) : p));
+          await saveDemoPins(targetPr, nextPins);
+          prevPinsRef.current = nextPins;
+          setPins(nextPins);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPins, now);
+          pushToast(statusToastLabel, statusToastTone);
+        } catch (err) {
+          const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+          pushToast(`Failed to update status: ${msg}`, 'error', 5000);
+        }
         return;
       }
 
@@ -3214,14 +3327,19 @@ const AppInner: React.FC<AppProps> = ({
       });
 
       if (standalone || targetPr.isDemo) {
-        const current = await getDemoPins(targetPr);
-        const nextPins = current.map((p) => (p.id === pin.id ? applyDrawing(p) : p));
-        await saveDemoPins(targetPr, nextPins);
-        prevPinsRef.current = nextPins;
-        setPins(nextPins);
-        setLastSyncedAt(now);
-        setSyncStatus('synced');
-        broadcastDemoPins(targetPr, nextPins, now);
+        try {
+          const current = await getDemoPins(targetPr);
+          const nextPins = current.map((p) => (p.id === pin.id ? applyDrawing(p) : p));
+          await saveDemoPins(targetPr, nextPins);
+          prevPinsRef.current = nextPins;
+          setPins(nextPins);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPins, now);
+        } catch (err) {
+          const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+          pushToast(`Failed to update drawing: ${msg}`, 'error', 5000);
+        }
         return;
       }
 
@@ -3265,15 +3383,20 @@ const AppInner: React.FC<AppProps> = ({
       });
 
       if (standalone || targetPr.isDemo) {
-        const current = await getDemoPins(targetPr);
-        const nextPins = current.filter((p) => p.id !== pin.id);
-        await saveDemoPins(targetPr, nextPins);
-        prevPinsRef.current = nextPins;
-        setPins(nextPins);
-        setLastSyncedAt(now);
-        setSyncStatus('synced');
-        broadcastDemoPins(targetPr, nextPins, now);
-        pushToast('Pin deleted', 'info');
+        try {
+          const current = await getDemoPins(targetPr);
+          const nextPins = current.filter((p) => p.id !== pin.id);
+          await saveDemoPins(targetPr, nextPins);
+          prevPinsRef.current = nextPins;
+          setPins(nextPins);
+          setLastSyncedAt(now);
+          setSyncStatus('synced');
+          broadcastDemoPins(targetPr, nextPins, now);
+          pushToast('Pin deleted', 'info');
+        } catch (err) {
+          const msg = formatRuntimeError(err instanceof Error ? err.message : String(err));
+          pushToast(`Failed to delete pin: ${msg}`, 'error', 5000);
+        }
         return;
       }
 
@@ -3482,9 +3605,30 @@ const AppInner: React.FC<AppProps> = ({
         } catch {
           // Ignore
         }
+      } else {
+        const targetRoute = normalizeRoute(pin.anchor.route || pin.context.route || '/');
+        if (targetRoute !== currentRoute) {
+          pushToast(
+            `Pinned on ${targetRoute} — element not present on ${currentRoute}`,
+            'info',
+            3800
+          );
+        } else if (pin.replaySteps && pin.replaySteps.length > 0) {
+          pushToast(
+            'Anchored element is hidden — use Replay inside the comment to reveal it',
+            'info',
+            4000
+          );
+        } else {
+          pushToast(
+            'Could not find the anchored element on this page — opened comment anyway',
+            'error',
+            4000
+          );
+        }
       }
     },
-    [resolvedMap]
+    [resolvedMap, currentRoute, pushToast]
   );
 
   const handleNavigateAndSelect = useCallback(
@@ -3492,22 +3636,49 @@ const AppInner: React.FC<AppProps> = ({
       setInboxOpen(false);
       const targetRoute = normalizeRoute(pin.anchor.route || pin.context.route || '/');
       if (targetRoute !== currentRoute) {
+        let navigated = false;
         try {
+          const prevPathname = window.location.pathname + window.location.search;
           window.history.pushState({}, '', targetRoute);
           window.dispatchEvent(new PopStateEvent('popstate'));
           setCurrentRoute(targetRoute);
-        } catch {
-          window.location.href = targetRoute;
+          navigated = true;
+
+          // Verify the host app actually rendered the route/anchor; if not, offer a full reload jump.
+          window.setTimeout(() => {
+            const actualRoute = normalizeRoute(window.location.pathname + window.location.search);
+            const resolved = resolveElementAnchor(pin.anchor, targetRoute);
+            if (actualRoute !== targetRoute || (!resolved.element && prevPathname !== targetRoute)) {
+              pushSonner({
+                title: `Couldn't switch view to ${targetRoute}`,
+                description:
+                  actualRoute !== targetRoute
+                    ? 'The app reverted the route change.'
+                    : 'This app may require a full page load for that route.',
+                tone: 'error',
+                actionLabel: 'Open route',
+                onAction: () => {
+                  window.location.href = targetRoute;
+                },
+                ttlMs: 6500,
+              });
+            }
+          }, 420);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          pushToast(`Failed to navigate to ${targetRoute}: ${msg}`, 'error', 4500);
           return;
+        }
+        if (navigated) {
+          pushToast(`Navigated to ${targetRoute}`, 'info', 2400);
         }
       }
       setDraftPin(null);
       setPrConfigOpen(false);
       setPinsVisible(true);
       setActivePinId(pin.id);
-      pushToast(`Navigated to ${targetRoute}`, 'info');
     },
-    [currentRoute, pushToast]
+    [currentRoute, pushSonner, pushToast]
   );
 
   openPinFromNotificationRef.current = (pin: PinThread) => {
@@ -3686,12 +3857,17 @@ const AppInner: React.FC<AppProps> = ({
     const nextPr: PrRef = standalone ? { ...parsed, isDemo: true } : parsed;
 
     if (!standalone) {
-      await sendRuntimeMessage({
+      const res = await sendRuntimeMessage({
         type: 'SET_MANUAL_PR',
         origin: window.location.origin,
         pr: nextPr,
         url: window.location.href,
       });
+      if (!res.ok) {
+        setPrInputError(res.error);
+        pushToast(`Failed to link PR: ${res.error}`, 'error', 4500);
+        return;
+      }
     }
 
     prevPinsRef.current = null;
@@ -3701,15 +3877,19 @@ const AppInner: React.FC<AppProps> = ({
     setPrConfigOpen(false);
     setPrInputText('');
     void syncNow(nextPr, { force: true });
-  }, [prInputText, standalone, syncNow]);
+  }, [prInputText, standalone, syncNow, pushToast]);
 
   const handleSwitchToDemoPr = useCallback(async () => {
     if (!standalone) {
-      await sendRuntimeMessage({
+      const res = await sendRuntimeMessage({
         type: 'SET_MANUAL_PR',
         origin: window.location.origin,
         pr: DEFAULT_DEMO_PR,
       });
+      if (!res.ok) {
+        pushToast(`Failed to switch to Demo PR: ${res.error}`, 'error', 4500);
+        return;
+      }
     }
     prevPinsRef.current = null;
     initializedPrKeyRef.current = null;
@@ -3717,7 +3897,7 @@ const AppInner: React.FC<AppProps> = ({
     setMatchSource('demo');
     setPrConfigOpen(false);
     void syncNow(DEFAULT_DEMO_PR, { force: true });
-  }, [standalone, syncNow]);
+  }, [standalone, syncNow, pushToast]);
 
   // ==================== Active Pin Popover Coordinates ====================
 
@@ -3765,6 +3945,11 @@ const AppInner: React.FC<AppProps> = ({
     },
     [currentRoute, handleNavigateAndSelect, handleSelectPin]
   );
+
+  const handleDismissReviewError = useCallback(() => {
+    setReviewError(null);
+    setReviewItemErrors({});
+  }, []);
 
   const handleToggleReviewPopover = useCallback(() => {
     setReviewPopoverOpen((open) => {
@@ -4247,6 +4432,9 @@ const AppInner: React.FC<AppProps> = ({
           pendingPins={pendingPins}
           submittingReview={submittingReview}
           reviewPopoverOpen={reviewPopoverOpen}
+          reviewError={reviewError}
+          reviewItemErrors={reviewItemErrors}
+          onDismissReviewError={handleDismissReviewError}
           onToggleReviewPopover={handleToggleReviewPopover}
           onSubmitReview={handleSubmitReviewClick}
           onPostSinglePending={handlePostSinglePendingClick}
