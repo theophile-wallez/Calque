@@ -1234,7 +1234,7 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-popover {
   position: fixed;
   pointer-events: auto;
-  z-index: 2147483644;
+  z-index: 2147483646;
   width: 432px;
   max-width: calc(100vw - 24px);
   max-height: calc(100vh - 96px);
@@ -2225,7 +2225,7 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-drawer-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 2147483644;
+  z-index: 2147483645;
   background: rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
@@ -2240,7 +2240,7 @@ export const PINPR_STYLES = /* css */ `
   width: 392px;
   max-width: calc(100vw - 24px);
   pointer-events: auto;
-  z-index: 2147483645;
+  z-index: 2147483646;
   display: flex;
   flex-direction: column;
   border-radius: 14px;

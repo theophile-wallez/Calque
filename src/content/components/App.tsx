@@ -3955,6 +3955,8 @@ const AppInner: React.FC<AppProps> = ({
     setReviewPopoverOpen((open) => {
       const next = !open;
       if (next) {
+        setActivePinId(null);
+        setDraftPin(null);
         setPrConfigOpen(false);
         setMode((m) => (m === 'draw' ? 'idle' : m));
       }
