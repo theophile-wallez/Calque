@@ -326,7 +326,11 @@ export function Options(): React.ReactElement {
     }
     clientIdSaveTimerRef.current = window.setTimeout(() => {
       clientIdSaveTimerRef.current = null;
-      void persistPartial({ githubOAuthClientId: nextVal.trim() }, 'Client ID saved');
+      void persistPartial({ githubOAuthClientId: nextVal.trim() }, 'Client ID saved').then(
+        (saved) => {
+          setOauthClientIdInput(saved.githubOAuthClientId);
+        }
+      );
     }, 350);
   };
 
@@ -496,7 +500,8 @@ export function Options(): React.ReactElement {
     setAuthSuccess(null);
     stopDevicePolling();
 
-    const trimmedClientId = oauthClientIdInput.trim() || DEFAULT_GITHUB_OAUTH_CLIENT_ID;
+    const trimmedClientId =
+      oauthClientIdInput.trim() || settings.githubOAuthClientId.trim() || DEFAULT_GITHUB_OAUTH_CLIENT_ID;
 
     if (clientIdSaveTimerRef.current !== null) {
       window.clearTimeout(clientIdSaveTimerRef.current);
@@ -1247,7 +1252,16 @@ export function Options(): React.ReactElement {
 
                             <div>
                               <label htmlFor="github-oauth-client-id" className="field-label">
-                                Custom GitHub OAuth App Client ID
+                                Custom GitHub App / OAuth Client ID
+                                {settings.managedKeys?.includes('githubOAuthClientId') && (
+                                  <span
+                                    className="rec-badge"
+                                    style={{ marginLeft: 8 }}
+                                    title="Configured automatically by your organization via Chrome managed storage"
+                                  >
+                                    Org policy
+                                  </span>
+                                )}
                               </label>
                               <div className="input-group">
                                 <div className="input-wrap">
@@ -1259,25 +1273,27 @@ export function Options(): React.ReactElement {
                                     value={oauthClientIdInput}
                                     onChange={(e) => handleOAuthClientIdChange(e.target.value)}
                                     autoComplete="off"
-                                    aria-label="Custom GitHub OAuth App Client ID"
+                                    aria-label="Custom GitHub App or OAuth Client ID"
                                   />
                                 </div>
-                                {oauthClientIdInput.trim() !== DEFAULT_GITHUB_OAUTH_CLIENT_ID && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-secondary btn-sm"
-                                    onClick={() => {
-                                      handleOAuthClientIdChange(DEFAULT_GITHUB_OAUTH_CLIENT_ID);
-                                    }}
-                                  >
-                                    <RotateCcw size={12} />
-                                    <span>Reset default</span>
-                                  </button>
-                                )}
+                                {oauthClientIdInput.trim() !== DEFAULT_GITHUB_OAUTH_CLIENT_ID &&
+                                  !settings.managedKeys?.includes('githubOAuthClientId') && (
+                                    <button
+                                      type="button"
+                                      className="btn btn-secondary btn-sm"
+                                      onClick={() => {
+                                        handleOAuthClientIdChange('');
+                                      }}
+                                    >
+                                      <RotateCcw size={12} />
+                                      <span>Reset default</span>
+                                    </button>
+                                  )}
                               </div>
                               <div className="field-hint">
-                                Calque ships with its built-in OAuth Client ID. Override it if your
-                                organization hosts its own GitHub OAuth App.
+                                {settings.managedKeys?.includes('githubOAuthClientId')
+                                  ? 'Pre-configured by your organization via Chrome managed policy. Clear or type a custom Client ID to override locally.'
+                                  : 'Calque ships with its built-in OAuth Client ID. Override it (or push via Chrome managed policy) if your organization hosts its own GitHub App.'}
                               </div>
                             </div>
                           </div>

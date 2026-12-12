@@ -311,7 +311,9 @@ export interface ExtensionSettings {
   /** Optional safe capability flags populated when secrets are redacted for content scripts. */
   hasGithubToken?: boolean;
   hasLinearApiKey?: boolean;
-  /** Optional GitHub OAuth App Client ID for Device Flow / Web OAuth sign-in. */
+  /** Setting keys currently supplied via organization Chrome policy (`chrome.storage.managed`). */
+  managedKeys?: string[];
+  /** Optional GitHub OAuth App / GitHub App Client ID for Device Flow / Web OAuth sign-in. */
   githubOAuthClientId: string;
   /** Optional stateless OAuth code-exchange worker URL for 1-click chrome.identity sign-in. */
   githubOAuthExchangeUrl: string;

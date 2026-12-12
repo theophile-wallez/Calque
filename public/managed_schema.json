@@ -1,0 +1,60 @@
+{
+  "type": "object",
+  "properties": {
+    "githubOAuthClientId": {
+      "title": "GitHub OAuth / GitHub App Client ID",
+      "description": "Default GitHub OAuth App or GitHub App Client ID used for Sign in with GitHub (Device Flow or Web OAuth).",
+      "type": "string"
+    },
+    "githubOAuthExchangeUrl": {
+      "title": "OAuth Exchange Worker URL",
+      "description": "Optional HTTPS URL for a stateless OAuth code-exchange worker enabling 1-click chrome.identity sign-in.",
+      "type": "string"
+    },
+    "urlRules": {
+      "title": "Preview URL Rules",
+      "description": "Organization-managed preview URL -> GitHub PR regex rules prepended before user/default rules.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "enabled": { "type": "boolean" },
+          "pattern": { "type": "string" },
+          "defaultOwner": { "type": "string" },
+          "defaultRepo": { "type": "string" }
+        },
+        "required": ["pattern"]
+      }
+    },
+    "linearWorkspaceSlug": {
+      "title": "Linear Workspace Slug",
+      "description": "Default Linear workspace slug for 1-click issue creation fallback URLs.",
+      "type": "string"
+    },
+    "ideScheme": {
+      "title": "Preferred IDE URL Scheme",
+      "description": "Default IDE scheme for React _debugSource links.",
+      "type": "string",
+      "enum": ["cursor", "vscode", "zed"]
+    },
+    "pollIntervalMs": {
+      "title": "Sync Poll Interval (ms)",
+      "description": "Default polling interval in milliseconds when the tab is visible.",
+      "type": "integer",
+      "minimum": 1000
+    },
+    "autoActivate": {
+      "title": "Auto-Activate Overlay",
+      "description": "Whether Calque activates automatically on matched preview URLs.",
+      "type": "boolean"
+    },
+    "reviewMode": {
+      "title": "Review Submission Mode",
+      "description": "Default pin/drawing submission behavior: 'batch' or 'instant'.",
+      "type": "string",
+      "enum": ["batch", "instant"]
+    }
+  }
+}

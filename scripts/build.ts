@@ -163,6 +163,11 @@ function copyStaticAssets() {
     'utf8'
   );
 
+  const managedSchemaPath = path.join(root, 'public', 'managed_schema.json');
+  if (fs.existsSync(managedSchemaPath)) {
+    fs.copyFileSync(managedSchemaPath, path.join(distDir, 'managed_schema.json'));
+  }
+
   for (const size of [16, 32, 48, 128]) {
     const png = generateIconPng(size);
     fs.writeFileSync(path.join(distDir, 'icons', `icon-${size}.png`), png);

@@ -1,9 +1,12 @@
 import {
   DEFAULT_SETTINGS,
   type ExtensionSettings,
+  type IdeScheme,
   type LearnedRepoEntry,
   type PinThread,
   type PrRef,
+  type ReviewSubmissionMode,
+  type UrlRule,
 } from './types';
 import { isValidRepoSegment } from './url-matcher';
 
@@ -11,6 +14,17 @@ const STORAGE_PREFIX = 'pinpr:';
 const SETTINGS_KEY = `${STORAGE_PREFIX}settings`;
 
 const memoryFallback = new Map<string, string>();
+
+export interface ManagedSettingsPolicy {
+  githubOAuthClientId?: string;
+  githubOAuthExchangeUrl?: string;
+  urlRules?: UrlRule[];
+  linearWorkspaceSlug?: string;
+  ideScheme?: IdeScheme;
+  pollIntervalMs?: number;
+  autoActivate?: boolean;
+  reviewMode?: ReviewSubmissionMode;
+}
 
 function hasChromeStorage(): boolean {
   return (
@@ -20,6 +34,118 @@ function hasChromeStorage(): boolean {
     typeof chrome.storage.local.get === 'function' &&
     typeof chrome.storage.local.set === 'function'
   );
+}
+
+function hasChromeManagedStorage(): boolean {
+  return (
+    typeof chrome !== 'undefined' &&
+    typeof chrome.storage !== 'undefined' &&
+    typeof chrome.storage.managed !== 'undefined' &&
+    typeof chrome.storage.managed.get === 'function'
+  );
+}
+
+function sanitizeManagedUrlRules(raw: unknown): UrlRule[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const rules: UrlRule[] = [];
+  for (let idx = 0; idx < raw.length; idx += 1) {
+    const item = raw[idx];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue;
+    }
+    const rec = item as Record<string, unknown>;
+    const pattern = typeof rec.pattern === 'string' ? rec.pattern.trim() : '';
+    if (!pattern) {
+      continue;
+    }
+    const rawId = typeof rec.id === 'string' ? rec.id.trim() : '';
+    const rawName = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const rawOwner = typeof rec.defaultOwner === 'string' ? rec.defaultOwner.trim() : '';
+    const rawRepo = typeof rec.defaultRepo === 'string' ? rec.defaultRepo.trim() : '';
+    const defaultOwner = rawOwner && isValidRepoSegment(rawOwner) ? rawOwner : '';
+    const defaultRepo = rawRepo && isValidRepoSegment(rawRepo) ? rawRepo : '';
+    rules.push({
+      id: rawId || `managed-rule-${idx + 1}`,
+      name: rawName || `Managed Preview Rule ${idx + 1}`,
+      enabled: typeof rec.enabled === 'boolean' ? rec.enabled : true,
+      pattern,
+      defaultOwner,
+      defaultRepo,
+    });
+  }
+  return rules;
+}
+
+function mergeManagedUrlRules(managedRules: UrlRule[], localRules: UrlRule[]): UrlRule[] {
+  if (managedRules.length === 0) {
+    return localRules;
+  }
+  const seenIds = new Set(managedRules.map((r) => r.id));
+  const seenPatterns = new Set(
+    managedRules.map((r) => `${r.pattern}\0${r.defaultOwner}\0${r.defaultRepo}`)
+  );
+  const rest = localRules.filter(
+    (rule) =>
+      !seenIds.has(rule.id) &&
+      !seenPatterns.has(`${rule.pattern}\0${rule.defaultOwner}\0${rule.defaultRepo}`)
+  );
+  return [...managedRules, ...rest];
+}
+
+export async function getManagedSettings(): Promise<ManagedSettingsPolicy> {
+  if (!hasChromeManagedStorage()) {
+    return {};
+  }
+  let raw: Record<string, unknown>;
+  try {
+    const result = await chrome.storage.managed.get(null);
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+      return {};
+    }
+    raw = result as Record<string, unknown>;
+  } catch {
+    // Managed storage may be unavailable or restricted in content scripts / unmanaged profiles.
+    return {};
+  }
+
+  const policy: ManagedSettingsPolicy = {};
+
+  if (typeof raw.githubOAuthClientId === 'string' && raw.githubOAuthClientId.trim().length > 0) {
+    policy.githubOAuthClientId = raw.githubOAuthClientId.trim();
+  }
+  if (
+    typeof raw.githubOAuthExchangeUrl === 'string' &&
+    raw.githubOAuthExchangeUrl.trim().length > 0
+  ) {
+    policy.githubOAuthExchangeUrl = raw.githubOAuthExchangeUrl.trim();
+  }
+  if (typeof raw.linearWorkspaceSlug === 'string' && raw.linearWorkspaceSlug.trim().length > 0) {
+    policy.linearWorkspaceSlug = raw.linearWorkspaceSlug.trim();
+  }
+  if (raw.ideScheme === 'cursor' || raw.ideScheme === 'vscode' || raw.ideScheme === 'zed') {
+    policy.ideScheme = raw.ideScheme;
+  }
+  if (
+    typeof raw.pollIntervalMs === 'number' &&
+    Number.isFinite(raw.pollIntervalMs) &&
+    raw.pollIntervalMs >= 1000
+  ) {
+    policy.pollIntervalMs = Math.round(raw.pollIntervalMs);
+  }
+  if (typeof raw.autoActivate === 'boolean') {
+    policy.autoActivate = raw.autoActivate;
+  }
+  if (raw.reviewMode === 'instant' || raw.reviewMode === 'batch') {
+    policy.reviewMode = raw.reviewMode;
+  }
+  const managedRules = sanitizeManagedUrlRules(raw.urlRules);
+  if (managedRules.length > 0) {
+    policy.urlRules = managedRules;
+  }
+
+  return policy;
 }
 
 function getLocalStorage(): Storage | null {
@@ -137,70 +263,150 @@ function sanitizeLearnedRepoMap(raw: unknown): Record<string, LearnedRepoEntry> 
   return sanitized;
 }
 
-export async function getSettings(): Promise<ExtensionSettings> {
-  const stored = await readKey<Partial<ExtensionSettings>>(SETTINGS_KEY);
-  if (!stored || typeof stored !== 'object') {
-    return {
-      ...DEFAULT_SETTINGS,
-      urlRules: [...DEFAULT_SETTINGS.urlRules],
-      manualPrMap: { ...DEFAULT_SETTINGS.manualPrMap },
-      learnedRepoMap: { ...DEFAULT_SETTINGS.learnedRepoMap },
-    };
+function resolveSettingsWithManaged(
+  stored: Partial<ExtensionSettings> | undefined,
+  managed: ManagedSettingsPolicy
+): ExtensionSettings {
+  const local = stored && typeof stored === 'object' ? stored : {};
+  const managedKeys: string[] = [];
+
+  const localClientId =
+    typeof local.githubOAuthClientId === 'string' && local.githubOAuthClientId.trim().length > 0
+      ? local.githubOAuthClientId.trim()
+      : '';
+  // Treat the built-in default client ID as not user-customized so an org policy can take over cleanly.
+  const hasCustomLocalClientId =
+    localClientId.length > 0 && localClientId !== DEFAULT_SETTINGS.githubOAuthClientId;
+
+  let githubOAuthClientId: string;
+  if (hasCustomLocalClientId) {
+    githubOAuthClientId = localClientId;
+  } else if (managed.githubOAuthClientId) {
+    githubOAuthClientId = managed.githubOAuthClientId;
+    managedKeys.push('githubOAuthClientId');
+  } else {
+    githubOAuthClientId = DEFAULT_SETTINGS.githubOAuthClientId;
+  }
+
+  const localExchangeUrl =
+    typeof local.githubOAuthExchangeUrl === 'string' ? local.githubOAuthExchangeUrl.trim() : '';
+  let githubOAuthExchangeUrl: string;
+  if (localExchangeUrl.length > 0) {
+    githubOAuthExchangeUrl = localExchangeUrl;
+  } else if (managed.githubOAuthExchangeUrl) {
+    githubOAuthExchangeUrl = managed.githubOAuthExchangeUrl;
+    managedKeys.push('githubOAuthExchangeUrl');
+  } else {
+    githubOAuthExchangeUrl = DEFAULT_SETTINGS.githubOAuthExchangeUrl;
+  }
+
+  const localLinearSlug =
+    typeof local.linearWorkspaceSlug === 'string' ? local.linearWorkspaceSlug.trim() : '';
+  let linearWorkspaceSlug: string;
+  if (localLinearSlug.length > 0) {
+    linearWorkspaceSlug = localLinearSlug;
+  } else if (managed.linearWorkspaceSlug) {
+    linearWorkspaceSlug = managed.linearWorkspaceSlug;
+    managedKeys.push('linearWorkspaceSlug');
+  } else {
+    linearWorkspaceSlug = DEFAULT_SETTINGS.linearWorkspaceSlug;
+  }
+
+  let ideScheme: IdeScheme;
+  if (local.ideScheme === 'cursor' || local.ideScheme === 'vscode' || local.ideScheme === 'zed') {
+    ideScheme = local.ideScheme;
+  } else if (managed.ideScheme) {
+    ideScheme = managed.ideScheme;
+    managedKeys.push('ideScheme');
+  } else {
+    ideScheme = DEFAULT_SETTINGS.ideScheme;
+  }
+
+  let pollIntervalMs: number;
+  if (typeof local.pollIntervalMs === 'number' && local.pollIntervalMs > 0) {
+    pollIntervalMs = local.pollIntervalMs;
+  } else if (managed.pollIntervalMs !== undefined) {
+    pollIntervalMs = managed.pollIntervalMs;
+    managedKeys.push('pollIntervalMs');
+  } else {
+    pollIntervalMs = DEFAULT_SETTINGS.pollIntervalMs;
+  }
+
+  let autoActivate: boolean;
+  if (typeof local.autoActivate === 'boolean') {
+    autoActivate = local.autoActivate;
+  } else if (managed.autoActivate !== undefined) {
+    autoActivate = managed.autoActivate;
+    managedKeys.push('autoActivate');
+  } else {
+    autoActivate = DEFAULT_SETTINGS.autoActivate;
+  }
+
+  let reviewMode: ReviewSubmissionMode;
+  if (local.reviewMode === 'instant' || local.reviewMode === 'batch') {
+    reviewMode = local.reviewMode;
+  } else if (managed.reviewMode) {
+    reviewMode = managed.reviewMode;
+    managedKeys.push('reviewMode');
+  } else {
+    reviewMode = DEFAULT_SETTINGS.reviewMode;
+  }
+
+  const baseRules = Array.isArray(local.urlRules) ? local.urlRules : [...DEFAULT_SETTINGS.urlRules];
+  let urlRules: UrlRule[];
+  if (managed.urlRules && managed.urlRules.length > 0) {
+    urlRules = mergeManagedUrlRules(managed.urlRules, baseRules);
+    managedKeys.push('urlRules');
+  } else {
+    urlRules = baseRules;
   }
 
   const merged: ExtensionSettings = {
-    githubToken: typeof stored.githubToken === 'string' ? stored.githubToken : DEFAULT_SETTINGS.githubToken,
-    githubOAuthClientId:
-      typeof stored.githubOAuthClientId === 'string' && stored.githubOAuthClientId.trim().length > 0
-        ? stored.githubOAuthClientId.trim()
-        : DEFAULT_SETTINGS.githubOAuthClientId,
-    githubOAuthExchangeUrl:
-      typeof stored.githubOAuthExchangeUrl === 'string'
-        ? stored.githubOAuthExchangeUrl.trim()
-        : DEFAULT_SETTINGS.githubOAuthExchangeUrl,
-    ideScheme:
-      stored.ideScheme === 'cursor' || stored.ideScheme === 'vscode' || stored.ideScheme === 'zed'
-        ? stored.ideScheme
-        : DEFAULT_SETTINGS.ideScheme,
+    githubToken:
+      typeof local.githubToken === 'string' ? local.githubToken : DEFAULT_SETTINGS.githubToken,
+    githubOAuthClientId,
+    githubOAuthExchangeUrl,
+    ideScheme,
     soundNotifications:
-      typeof stored.soundNotifications === 'boolean'
-        ? stored.soundNotifications
+      typeof local.soundNotifications === 'boolean'
+        ? local.soundNotifications
         : DEFAULT_SETTINGS.soundNotifications,
     linearApiKey:
-      typeof stored.linearApiKey === 'string' ? stored.linearApiKey : DEFAULT_SETTINGS.linearApiKey,
+      typeof local.linearApiKey === 'string' ? local.linearApiKey : DEFAULT_SETTINGS.linearApiKey,
     linearTeamId:
-      typeof stored.linearTeamId === 'string' ? stored.linearTeamId : DEFAULT_SETTINGS.linearTeamId,
-    linearWorkspaceSlug:
-      typeof stored.linearWorkspaceSlug === 'string'
-        ? stored.linearWorkspaceSlug
-        : DEFAULT_SETTINGS.linearWorkspaceSlug,
-    urlRules: Array.isArray(stored.urlRules) ? stored.urlRules : [...DEFAULT_SETTINGS.urlRules],
+      typeof local.linearTeamId === 'string' ? local.linearTeamId : DEFAULT_SETTINGS.linearTeamId,
+    linearWorkspaceSlug,
+    urlRules,
     manualPrMap:
-      stored.manualPrMap && typeof stored.manualPrMap === 'object'
-        ? { ...stored.manualPrMap }
+      local.manualPrMap && typeof local.manualPrMap === 'object'
+        ? { ...local.manualPrMap }
         : { ...DEFAULT_SETTINGS.manualPrMap },
-    learnedRepoMap: sanitizeLearnedRepoMap(stored.learnedRepoMap),
-    pollIntervalMs:
-      typeof stored.pollIntervalMs === 'number' && stored.pollIntervalMs > 0
-        ? stored.pollIntervalMs
-        : DEFAULT_SETTINGS.pollIntervalMs,
+    learnedRepoMap: sanitizeLearnedRepoMap(local.learnedRepoMap),
+    pollIntervalMs,
     demoPersona:
-      stored.demoPersona === 'Developer' || stored.demoPersona === 'Designer'
-        ? stored.demoPersona
+      local.demoPersona === 'Developer' || local.demoPersona === 'Designer'
+        ? local.demoPersona
         : DEFAULT_SETTINGS.demoPersona,
-    autoActivate:
-      typeof stored.autoActivate === 'boolean' ? stored.autoActivate : DEFAULT_SETTINGS.autoActivate,
-    reviewMode:
-      stored.reviewMode === 'instant' || stored.reviewMode === 'batch'
-        ? stored.reviewMode
-        : DEFAULT_SETTINGS.reviewMode,
+    autoActivate,
+    reviewMode,
   };
 
-  if (stored.githubUser) {
-    merged.githubUser = stored.githubUser;
+  if (local.githubUser) {
+    merged.githubUser = local.githubUser;
+  }
+  if (managedKeys.length > 0) {
+    merged.managedKeys = managedKeys;
   }
 
   return merged;
+}
+
+export async function getSettings(): Promise<ExtensionSettings> {
+  const [stored, managed] = await Promise.all([
+    readKey<Partial<ExtensionSettings>>(SETTINGS_KEY),
+    getManagedSettings(),
+  ]);
+  return resolveSettingsWithManaged(stored, managed);
 }
 
 let settingsWriteQueue: Promise<unknown> = Promise.resolve();
@@ -211,32 +417,80 @@ export function saveSettings(
     | ((current: ExtensionSettings) => Partial<ExtensionSettings>)
 ): Promise<ExtensionSettings> {
   const run = async (): Promise<ExtensionSettings> => {
-    const current = await getSettings();
+    const [stored, managed] = await Promise.all([
+      readKey<Partial<ExtensionSettings>>(SETTINGS_KEY),
+      getManagedSettings(),
+    ]);
+    const current = resolveSettingsWithManaged(stored, managed);
     const partial =
       typeof partialOrUpdater === 'function' ? partialOrUpdater(current) : partialOrUpdater;
-    const next: ExtensionSettings = {
-      ...current,
-      ...partial,
-      githubOAuthExchangeUrl:
-        typeof partial.githubOAuthExchangeUrl === 'string'
-          ? partial.githubOAuthExchangeUrl.trim()
-          : current.githubOAuthExchangeUrl,
-      learnedRepoMap:
-        partial.learnedRepoMap !== undefined
-          ? sanitizeLearnedRepoMap(partial.learnedRepoMap)
-          : current.learnedRepoMap,
-      reviewMode:
-        partial.reviewMode === 'instant' || partial.reviewMode === 'batch'
-          ? partial.reviewMode
-          : current.reviewMode,
-    };
 
-    if (partial.githubUser === undefined && 'githubUser' in partial) {
-      delete next.githubUser;
+    const nextStored: Partial<ExtensionSettings> =
+      stored && typeof stored === 'object' ? { ...stored } : {};
+
+    for (const [key, value] of Object.entries(partial)) {
+      if (key === 'managedKeys' || key === 'hasGithubToken' || key === 'hasLinearApiKey') {
+        continue;
+      }
+      if (key === 'githubUser') {
+        if (value === undefined) {
+          delete nextStored.githubUser;
+        } else {
+          nextStored.githubUser = value as ExtensionSettings['githubUser'];
+        }
+        continue;
+      }
+      if (key === 'githubOAuthClientId') {
+        const trimmed = typeof value === 'string' ? value.trim() : '';
+        if (
+          !trimmed ||
+          (managed.githubOAuthClientId && trimmed === managed.githubOAuthClientId)
+        ) {
+          delete nextStored.githubOAuthClientId;
+        } else {
+          nextStored.githubOAuthClientId = trimmed;
+        }
+        continue;
+      }
+      if (key === 'githubOAuthExchangeUrl') {
+        const trimmed = typeof value === 'string' ? value.trim() : '';
+        if (
+          !trimmed ||
+          (managed.githubOAuthExchangeUrl && trimmed === managed.githubOAuthExchangeUrl)
+        ) {
+          delete nextStored.githubOAuthExchangeUrl;
+        } else {
+          nextStored.githubOAuthExchangeUrl = trimmed;
+        }
+        continue;
+      }
+      if (key === 'linearWorkspaceSlug') {
+        const trimmed = typeof value === 'string' ? value.trim() : '';
+        if (
+          !trimmed ||
+          (managed.linearWorkspaceSlug && trimmed === managed.linearWorkspaceSlug)
+        ) {
+          delete nextStored.linearWorkspaceSlug;
+        } else {
+          nextStored.linearWorkspaceSlug = trimmed;
+        }
+        continue;
+      }
+      if (key === 'learnedRepoMap') {
+        nextStored.learnedRepoMap = sanitizeLearnedRepoMap(value);
+        continue;
+      }
+      if (key === 'reviewMode') {
+        if (value === 'instant' || value === 'batch') {
+          nextStored.reviewMode = value;
+        }
+        continue;
+      }
+      (nextStored as Record<string, unknown>)[key] = value;
     }
 
-    await writeKey(SETTINGS_KEY, next);
-    return next;
+    await writeKey(SETTINGS_KEY, nextStored);
+    return resolveSettingsWithManaged(nextStored, managed);
   };
 
   const nextOp = settingsWriteQueue.then(run, run);

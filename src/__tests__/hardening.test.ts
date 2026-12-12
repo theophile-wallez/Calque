@@ -15,7 +15,7 @@ import {
   serializeReplyFallbackComment,
   serializeStatusFallbackComment,
 } from '../shared/protocol';
-import { getDemoPins, saveDemoPins, saveSettings } from '../shared/storage';
+import { getDemoPins, getManagedSettings, getSettings, saveDemoPins, saveSettings } from '../shared/storage';
 import { DEFAULT_URL_RULES, type PinThread, type PrRef } from '../shared/types';
 import { matchUrlToPr, parsePrInput } from '../shared/url-matcher';
 
@@ -414,6 +414,112 @@ describe('Security, MV3 & Hardening invariants', () => {
         await expect(saveDemoPins(demoPr, [pin])).resolves.toBeUndefined();
         const loaded = await getDemoPins(demoPr);
         expect(loaded.map((p) => p.id)).toEqual(['pin-restricted-storage']);
+      } finally {
+        if (origChrome === undefined) {
+          delete (globalThis as Record<string, unknown>).chrome;
+        } else {
+          (globalThis as Record<string, unknown>).chrome = origChrome;
+        }
+      }
+    });
+  });
+
+  describe('Chrome enterprise managed storage (chrome.storage.managed)', () => {
+    it('applies managed org policy defaults for githubOAuthClientId and urlRules while preserving local overrides', async () => {
+      const origChrome = (globalThis as Record<string, unknown>).chrome;
+      const localStore: Record<string, unknown> = {};
+      const managedStore: Record<string, unknown> = {
+        githubOAuthClientId: 'Iv23liOrgManagedApp123',
+        linearWorkspaceSlug: 'acme-corp',
+        urlRules: [
+          {
+            id: 'org-preview',
+            name: 'Org Preview',
+            pattern: 'https?://pr-(?<pr>\\d+)\\.admin-preview\\.example\\.net',
+            defaultOwner: 'acme-org',
+            defaultRepo: 'monorepo',
+          },
+          {
+            // Invalid entry (missing pattern) should be skipped cleanly
+            name: 'Broken rule',
+          },
+        ],
+      };
+
+      (globalThis as Record<string, unknown>).chrome = {
+        storage: {
+          local: {
+            get: vi.fn(async (key: string) => ({ [key]: localStore[key] })),
+            set: vi.fn(async (obj: Record<string, unknown>) => {
+              Object.assign(localStore, obj);
+            }),
+          },
+          managed: {
+            get: vi.fn(async () => managedStore),
+          },
+        },
+      };
+
+      try {
+        const policy = await getManagedSettings();
+        expect(policy.githubOAuthClientId).toBe('Iv23liOrgManagedApp123');
+        expect(policy.linearWorkspaceSlug).toBe('acme-corp');
+        expect(policy.urlRules).toHaveLength(1);
+        expect(policy.urlRules?.[0]?.id).toBe('org-preview');
+
+        // Fresh user with no local settings inherits managed policy
+        const initial = await getSettings();
+        expect(initial.githubOAuthClientId).toBe('Iv23liOrgManagedApp123');
+        expect(initial.linearWorkspaceSlug).toBe('acme-corp');
+        expect(initial.managedKeys).toEqual(
+          expect.arrayContaining(['githubOAuthClientId', 'linearWorkspaceSlug', 'urlRules'])
+        );
+        expect(initial.urlRules[0]?.id).toBe('org-preview');
+        expect(initial.urlRules.length).toBe(1 + DEFAULT_URL_RULES.length);
+
+        // Saving an unrelated setting (like githubToken) must NOT freeze managed defaults into local storage
+        await saveSettings({ githubToken: 'ghu_user_token' });
+        managedStore.githubOAuthClientId = 'Iv23liRotatedOrgApp456';
+        const afterPolicyRotation = await getSettings();
+        expect(afterPolicyRotation.githubOAuthClientId).toBe('Iv23liRotatedOrgApp456');
+        expect(afterPolicyRotation.githubToken).toBe('ghu_user_token');
+
+        // Explicit local override takes precedence over managed policy
+        const overridden = await saveSettings({ githubOAuthClientId: 'Iv23liPersonalOverride' });
+        expect(overridden.githubOAuthClientId).toBe('Iv23liPersonalOverride');
+        expect(overridden.managedKeys ?? []).not.toContain('githubOAuthClientId');
+
+        // Clearing local override falls back cleanly to managed policy
+        const reset = await saveSettings({ githubOAuthClientId: '' });
+        expect(reset.githubOAuthClientId).toBe('Iv23liRotatedOrgApp456');
+        expect(reset.managedKeys).toContain('githubOAuthClientId');
+      } finally {
+        if (origChrome === undefined) {
+          delete (globalThis as Record<string, unknown>).chrome;
+        } else {
+          (globalThis as Record<string, unknown>).chrome = origChrome;
+        }
+      }
+    });
+
+    it('gracefully ignores chrome.storage.managed errors when unavailable', async () => {
+      const origChrome = (globalThis as Record<string, unknown>).chrome;
+      (globalThis as Record<string, unknown>).chrome = {
+        storage: {
+          local: {
+            get: vi.fn(async () => ({})),
+            set: vi.fn(async () => undefined),
+          },
+          managed: {
+            get: vi.fn().mockRejectedValue(new Error('Managed storage unavailable')),
+          },
+        },
+      };
+
+      try {
+        const settings = await getSettings();
+        expect(settings.githubOAuthClientId).toBeTruthy();
+        expect(settings.managedKeys).toBeUndefined();
       } finally {
         if (origChrome === undefined) {
           delete (globalThis as Record<string, unknown>).chrome;

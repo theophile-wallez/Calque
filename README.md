@@ -50,6 +50,31 @@ Out of the box, **Sign in with GitHub** uses GitHub Device Flow with zero backen
    `https://gnpmmikjnlkkolmaoanmdalcdciijpjn.chromiumapp.org/github`
 3. Paste your deployed worker URL under **Settings → GitHub → Advanced — 1-click redirect worker & custom OAuth Client ID**. Both Settings and the Popup will automatically use the 1-click redirect flow.
 
+### Organization Deployment (`chrome.storage.managed`)
+
+Organizations using Google Workspace or Chrome Enterprise can pre-configure Calque's GitHub App Client ID, preview URL rules, and defaults with zero per-user setup via [`public/managed_schema.json`](public/managed_schema.json):
+
+```json
+{
+  "githubOAuthClientId": { "Value": "Iv23liYourOrgGitHubAppClientId" },
+  "linearWorkspaceSlug": { "Value": "your-org" },
+  "urlRules": {
+    "Value": [
+      {
+        "id": "org-preview",
+        "name": "Org PR Preview",
+        "enabled": true,
+        "pattern": "https?://pr-(?<pr>\\d+)\\.preview\\.example\\.com",
+        "defaultOwner": "your-org",
+        "defaultRepo": "your-repo"
+      }
+    ]
+  }
+}
+```
+
+Managed values act as live defaults (local edits still work if a user explicitly overrides a field).
+
 ### 3. Try the Interactive Playground immediately (no GitHub token needed)
 
 ```bash
