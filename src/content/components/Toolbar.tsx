@@ -782,7 +782,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
       <motion.div
         ref={barRef}
-        className={`pinpr-toolbar ${dragging ? 'pinpr-toolbar--dragging' : ''}`}
+        className={`pinpr-toolbar ${dragging ? 'pinpr-toolbar--dragging' : ''} ${reviewPopoverOpen ? 'pinpr-toolbar--engaged' : ''}`}
         initial={{ opacity: 0, y: 14, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: dragging ? 1.018 : 1 }}
         transition={{ type: 'spring', duration: 0.42, bounce: 0.14 }}

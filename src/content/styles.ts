@@ -774,15 +774,56 @@ export const PINPR_STYLES = /* css */ `
   gap: 4px;
   padding: 6px 8px;
   border-radius: 9999px;
-  background: var(--pinpr-bg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--pinpr-border-strong);
-  box-shadow: var(--pinpr-shadow-floating);
+  background: linear-gradient(180deg, rgba(24, 24, 28, 0.7) 0%, rgba(14, 14, 17, 0.64) 100%);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 12px 32px -10px rgba(0, 0, 0, 0.44),
+    0 2px 8px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
   user-select: none;
+  transition:
+    background 200ms var(--pinpr-ease-out),
+    border-color 200ms var(--pinpr-ease-out),
+    box-shadow 200ms var(--pinpr-ease-out),
+    backdrop-filter 200ms var(--pinpr-ease-out),
+    -webkit-backdrop-filter 200ms var(--pinpr-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-toolbar:hover {
+    background: linear-gradient(180deg, rgba(22, 22, 25, 0.94) 0%, rgba(14, 14, 16, 0.96) 100%);
+    backdrop-filter: blur(14px) saturate(125%);
+    -webkit-backdrop-filter: blur(14px) saturate(125%);
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.06),
+      0 14px 36px -8px rgba(0, 0, 0, 0.68),
+      0 2px 6px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+}
+
+.pinpr-toolbar:focus-within,
+.pinpr-toolbar--engaged {
+  background: linear-gradient(180deg, rgba(22, 22, 25, 0.94) 0%, rgba(14, 14, 16, 0.96) 100%);
+  backdrop-filter: blur(14px) saturate(125%);
+  -webkit-backdrop-filter: blur(14px) saturate(125%);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.06),
+    0 14px 36px -8px rgba(0, 0, 0, 0.68),
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
 .pinpr-toolbar--dragging {
+  background: linear-gradient(180deg, rgba(22, 22, 24, 0.94) 0%, rgba(16, 16, 18, 0.96) 100%);
+  backdrop-filter: blur(16px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(130%);
+  border-color: rgba(255, 255, 255, 0.18);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12), 0 26px 58px -12px rgba(0, 0, 0, 0.82), 0 8px 20px -4px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.1);
 }
 
@@ -792,7 +833,7 @@ export const PINPR_STYLES = /* css */ `
   justify-content: center;
   width: 22px;
   height: 30px;
-  color: var(--pinpr-text-subtle);
+  color: rgba(255, 255, 255, 0.52);
   cursor: grab;
   border-radius: 999px;
   transition: color 140ms var(--pinpr-ease-out);
@@ -800,7 +841,7 @@ export const PINPR_STYLES = /* css */ `
 
 @media (hover: hover) and (pointer: fine) {
   .pinpr-toolbar-grip:hover {
-    color: var(--pinpr-text-muted);
+    color: rgba(255, 255, 255, 0.85);
   }
 }
 
@@ -818,7 +859,7 @@ export const PINPR_STYLES = /* css */ `
   min-width: 34px;
   padding: 0 10px;
   border-radius: 10px;
-  color: var(--pinpr-text-muted);
+  color: rgba(255, 255, 255, 0.84);
   font-size: 12px;
   font-weight: 500;
   transition: background-color 150ms var(--pinpr-ease-out), color 150ms var(--pinpr-ease-out), box-shadow 150ms var(--pinpr-ease-out);
@@ -1054,7 +1095,7 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-toolbar-divider {
   width: 1px;
   height: 18px;
-  background: var(--pinpr-border);
+  background: rgba(255, 255, 255, 0.16);
   margin: 0 4px;
 }
 
@@ -1066,15 +1107,15 @@ export const PINPR_STYLES = /* css */ `
   height: 30px;
   padding: 0 11px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--pinpr-border);
-  box-shadow: var(--pinpr-inner-highlight);
+  background: rgba(15, 15, 18, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   flex-shrink: 0;
-  color: var(--pinpr-text);
+  color: #ffffff;
   transition: background-color 150ms var(--pinpr-ease-out), border-color 150ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
 }
 
@@ -1124,10 +1165,10 @@ export const PINPR_STYLES = /* css */ `
   height: 30px;
   padding: 0 11px;
   border-radius: 999px;
-  background: var(--pinpr-purple-soft);
-  border: 1px solid rgba(167, 139, 250, 0.32);
-  box-shadow: var(--pinpr-inner-highlight);
-  color: #ddd6fe;
+  background: rgba(139, 92, 246, 0.32);
+  border: 1px solid rgba(196, 181, 253, 0.48);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: #f5f3ff;
   font-size: 11.5px;
   font-weight: 600;
   white-space: nowrap;
@@ -3473,13 +3514,33 @@ export const PINPR_STYLES = /* css */ `
   gap: 6px;
   padding: 6px 10px;
   border-radius: 9999px;
-  background: var(--bg-surface);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border-strong);
-  box-shadow: var(--pinpr-shadow-floating);
+  background: linear-gradient(180deg, rgba(24, 24, 28, 0.7) 0%, rgba(14, 14, 17, 0.64) 100%);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow:
+    0 12px 32px -10px rgba(0, 0, 0, 0.44),
+    0 2px 8px rgba(0, 0, 0, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.06);
   user-select: none;
   white-space: nowrap;
+  transition:
+    background 200ms var(--pinpr-ease-out),
+    border-color 200ms var(--pinpr-ease-out),
+    box-shadow 200ms var(--pinpr-ease-out),
+    backdrop-filter 200ms var(--pinpr-ease-out),
+    -webkit-backdrop-filter 200ms var(--pinpr-ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .calque-draw-subbar:hover {
+    background: linear-gradient(180deg, rgba(22, 22, 25, 0.94) 0%, rgba(14, 14, 16, 0.96) 100%);
+    backdrop-filter: blur(14px) saturate(125%);
+    -webkit-backdrop-filter: blur(14px) saturate(125%);
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow: var(--pinpr-shadow-floating);
+  }
 }
 
 .calque-draw-group {
@@ -3734,10 +3795,10 @@ export const PINPR_STYLES = /* css */ `
   height: 32px;
   padding: 0 12px;
   border-radius: 999px;
-  background: rgba(245, 158, 11, 0.16);
-  border: 1px solid rgba(245, 158, 11, 0.42);
-  box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.12);
-  color: #fde68a;
+  background: rgba(245, 158, 11, 0.24);
+  border: 1px solid rgba(251, 191, 36, 0.5);
+  box-shadow: inset 0 1px 0 rgba(254, 243, 199, 0.2);
+  color: #fef3c7;
   font-size: 11.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
