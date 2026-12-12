@@ -142,6 +142,79 @@ const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 const ACTIVE_PILL_TRANSITION = { type: 'spring' as const, duration: 0.3, bounce: 0.12 };
 const INDEPENDENT_PILL_TRANSITION = { duration: 0.16, ease: EASE_OUT };
 const TAP_TRANSITION = { duration: 0.12, ease: EASE_OUT };
+const ROLLING_SPRING = { type: 'spring' as const, duration: 0.32, bounce: 0 };
+const LETTER_ROLL_Y = 12;
+
+interface RollingTextProps {
+  text: string;
+  direction?: 1 | -1;
+}
+
+/**
+ * Staggered per-letter vertical reel transition (no overshoot, smooth width tracking).
+ * Respects outer `<MotionConfig reducedMotion="user">` automatically.
+ */
+const RollingText: React.FC<RollingTextProps> = ({ text, direction = 1 }) => {
+  const chars = Array.from(text);
+
+  return (
+    <motion.span layout className="calque-rolling-text" transition={ROLLING_SPRING}>
+      <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+        <motion.span
+          key={text}
+          className="calque-rolling-word"
+          custom={direction}
+          initial="initial"
+          animate="animate"
+          exit="exit"
+          variants={{
+            initial: {},
+            animate: {},
+            exit: {},
+          }}
+          aria-hidden="true"
+        >
+          {chars.map((char, idx) => (
+            <motion.span
+              key={`${text}-${idx}`}
+              className="calque-rolling-char"
+              custom={direction}
+              variants={{
+                initial: (dir: number) => ({
+                  y: dir * LETTER_ROLL_Y,
+                  opacity: 0,
+                  filter: 'blur(2px)',
+                }),
+                animate: {
+                  y: 0,
+                  opacity: 1,
+                  filter: 'blur(0px)',
+                  transition: {
+                    ...ROLLING_SPRING,
+                    delay: idx * 0.016,
+                  },
+                },
+                exit: (dir: number) => ({
+                  y: -dir * LETTER_ROLL_Y,
+                  opacity: 0,
+                  filter: 'blur(2px)',
+                  transition: {
+                    duration: 0.14,
+                    ease: EASE_OUT,
+                    delay: idx * 0.008,
+                  },
+                }),
+              }}
+            >
+              {char === ' ' ? ' ' : char}
+            </motion.span>
+          ))}
+        </motion.span>
+      </AnimatePresence>
+      <span className="calque-sr-only">{text}</span>
+    </motion.span>
+  );
+};
 
 export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   mode,
@@ -770,8 +843,12 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
               </div>
 
               <div className="calque-review-sheet-footer">
-                <button
+                <motion.button
                   type="button"
+                  layout
+                  transition={ROLLING_SPRING}
+                  style={{ borderRadius: 8 }}
+                  whileTap={{ scale: 0.96 }}
                   className={`calque-review-discard-btn ${
                     confirmDiscardAll ? 'calque-review-discard-btn--confirm' : ''
                   }`}
@@ -783,9 +860,19 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                       : 'Discard all staged drafts'
                   }
                 >
-                  <Trash2 size={11} />
-                  <span>{confirmDiscardAll ? 'Confirm?' : 'Discard all'}</span>
-                </button>
+                  <motion.span
+                    layout="position"
+                    className="calque-rolling-icon"
+                    animate={confirmDiscardAll ? { rotate: [0, -10, 8, -4, 0] } : { rotate: 0 }}
+                    transition={{ duration: 0.28, ease: EASE_OUT }}
+                  >
+                    <Trash2 size={11} />
+                  </motion.span>
+                  <RollingText
+                    text={confirmDiscardAll ? 'Confirm?' : 'Discard all'}
+                    direction={confirmDiscardAll ? 1 : -1}
+                  />
+                </motion.button>
 
                 <button
                   type="button"
@@ -1156,8 +1243,12 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
         {/* Demo Persona Switcher */}
         {pr?.isDemo && (
-          <button
+          <motion.button
             type="button"
+            layout
+            transition={ROLLING_SPRING}
+            style={{ borderRadius: 999 }}
+            whileTap={{ scale: 0.96 }}
             className="pinpr-persona-pill"
             onClick={onToggleDemoPersona}
             onMouseEnter={() => handleToolEnter('persona')}
@@ -1166,10 +1257,21 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
             onBlur={() => handleToolLeave('persona')}
             aria-label={`Switch demo persona (currently ${demoPersona})`}
           >
-            <UserRound size={12} />
-            <span>{demoPersona === 'Designer' ? 'Designer' : 'Dev'}</span>
+            <motion.span
+              layout="position"
+              className="calque-rolling-icon"
+              animate={{ scale: [1, 0.86, 1] }}
+              key={demoPersona}
+              transition={{ duration: 0.24, ease: EASE_OUT }}
+            >
+              <UserRound size={12} />
+            </motion.span>
+            <RollingText
+              text={demoPersona === 'Designer' ? 'Designer' : 'Dev'}
+              direction={demoPersona === 'Designer' ? -1 : 1}
+            />
             {renderTooltip('persona', 'Switch persona · Designer ↔ Dev')}
-          </button>
+          </motion.button>
         )}
       </motion.div>
     </div>

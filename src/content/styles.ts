@@ -140,6 +140,46 @@ export const PINPR_STYLES = /* css */ `
   overflow: hidden;
 }
 
+.calque-rolling-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.calque-rolling-text {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  padding: 2px 0;
+  margin: -2px 0;
+  line-height: 1.2;
+}
+
+.calque-rolling-word {
+  display: inline-flex;
+  align-items: center;
+  white-space: pre;
+}
+
+.calque-rolling-char {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.calque-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* ==================== Animations ==================== */
 
 @keyframes pinpr-pulse-ring {
