@@ -430,10 +430,12 @@ const SonnerCard: React.FC<SonnerCardProps> = React.memo(({ item, onDismiss }) =
             ? 'pinpr-sonner-card--accent'
             : '';
 
+  const hasDescription = Boolean(item.description);
+
   return (
     <motion.div
       layout
-      className={`pinpr-sonner-card ${toneClass}`}
+      className={`pinpr-sonner-card ${toneClass}${hasDescription ? ' pinpr-sonner-card--multiline' : ''}`}
       style={{
         x,
         borderRadius: 12,

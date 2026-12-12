@@ -2546,9 +2546,9 @@ export const PINPR_STYLES = /* css */ `
   pointer-events: auto;
   width: 100%;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
-  padding: 11px 12px;
+  padding: 11px 13px;
   border-radius: 12px;
   background: rgba(17, 17, 17, 0.95);
   backdrop-filter: blur(20px);
@@ -2560,6 +2560,10 @@ export const PINPR_STYLES = /* css */ `
   touch-action: pan-y;
   user-select: none;
   transition: border-color 150ms var(--pinpr-ease-out), box-shadow 150ms var(--pinpr-ease-out);
+}
+
+.pinpr-sonner-card--multiline {
+  align-items: flex-start;
 }
 
 .pinpr-sonner-card:active {
@@ -2584,10 +2588,13 @@ export const PINPR_STYLES = /* css */ `
 
 .pinpr-sonner-leading {
   flex-shrink: 0;
-  margin-top: 1px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}
+
+.pinpr-sonner-card--multiline .pinpr-sonner-leading {
+  margin-top: 1px;
 }
 
 .pinpr-sonner-content {
@@ -2595,6 +2602,7 @@ export const PINPR_STYLES = /* css */ `
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: 2px;
 }
 
@@ -2627,13 +2635,19 @@ export const PINPR_STYLES = /* css */ `
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  margin-top: 1px;
+  gap: 6px;
+}
+
+.pinpr-sonner-card--multiline .pinpr-sonner-actions {
+  align-self: center;
 }
 
 .pinpr-sonner-action-btn {
-  height: 24px;
-  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.085);
   border: 1px solid var(--pinpr-border-strong);
@@ -2641,6 +2655,7 @@ export const PINPR_STYLES = /* css */ `
   color: #ffffff;
   font-size: 11px;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
   transition: background-color 140ms var(--pinpr-ease-out), border-color 140ms var(--pinpr-ease-out), transform 140ms var(--pinpr-ease-out);
 }
