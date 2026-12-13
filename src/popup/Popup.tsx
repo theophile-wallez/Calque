@@ -423,10 +423,14 @@ export function Popup(): React.ReactElement {
         {/* Header */}
         <header className="header">
           <div className="brand">
-            <div className="brand-mark" aria-hidden="true">
-              <Layers size={13} strokeWidth={2.2} />
-              <span className="brand-dot" />
-            </div>
+            <img
+              className="brand-logo"
+              src="icons/icon-128.png"
+              width={26}
+              height={26}
+              alt=""
+              aria-hidden="true"
+            />
             <div>
               <span className="brand-name">Calque</span>
               <span className="brand-sub">Live PR Design Review</span>

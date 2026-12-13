@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Calque — Settings</title>
+    <link rel="icon" type="image/png" href="icons/icon-32.png" />
     <style>
       :root {
         color-scheme: light dark;
@@ -37,7 +38,6 @@
         --focus-ring: rgba(27, 78, 216, 0.16);
         --link: #1b4ed8;
         --link-hover: #1e40af;
-        --brand-dot: #fa520f;
 
         /* Switch */
         --switch-track-off: #d4d4d8;
@@ -195,30 +195,13 @@
         padding: 4px 8px 16px;
       }
 
-      .brand-mark {
-        position: relative;
-        width: 24px;
-        height: 24px;
-        border-radius: 6px;
-        background-color: var(--bg-surface);
-        border: 1px solid var(--border);
-        box-shadow: var(--shadow-xs);
-        color: var(--text-primary);
-        display: flex;
-        align-items: center;
-        justify-content: center;
+      .brand-logo {
+        width: 26px;
+        height: 26px;
+        display: block;
         flex-shrink: 0;
-      }
-
-      .brand-dot {
-        position: absolute;
-        top: -2px;
-        right: -2px;
-        width: 6px;
-        height: 6px;
-        border-radius: 999px;
-        background-color: var(--brand-dot);
-        box-shadow: 0 0 0 2px var(--bg-sidebar);
+        user-select: none;
+        -webkit-user-drag: none;
       }
 
       .brand-text {
