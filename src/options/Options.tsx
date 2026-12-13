@@ -146,22 +146,36 @@ const KEYBOARD_SHORTCUTS = [
   { key: 'Esc', label: 'Cancel active tool / close popover' },
 ] as const;
 
-export function Options(): React.ReactElement {
-  const [settings, setSettings] = useState<ExtensionSettings>(DEFAULT_SETTINGS);
+function inferInitialAuthTab(s: ExtensionSettings): AuthTab {
+  const savedToken = s.githubToken.trim();
+  if (savedToken && (/^(?:github_pat_|ghp_)/.test(savedToken) || !s.githubOAuthClientId)) {
+    return 'pat';
+  }
+  return 'oauth';
+}
+
+export interface OptionsProps {
+  /** Pre-loaded settings from chrome.storage.local so the first frame paints with zero layout shift. */
+  initialSettings?: ExtensionSettings;
+}
+
+export function Options({ initialSettings }: OptionsProps = {}): React.ReactElement {
+  const boot = initialSettings ?? DEFAULT_SETTINGS;
+  const [settings, setSettings] = useState<ExtensionSettings>(boot);
   const [activeSection, setActiveSection] = useState<SectionId>('github');
-  const [authTab, setAuthTab] = useState<AuthTab>('oauth');
+  const [authTab, setAuthTab] = useState<AuthTab>(() => inferInitialAuthTab(boot));
 
   // PAT auth state
-  const [tokenInput, setTokenInput] = useState<string>('');
+  const [tokenInput, setTokenInput] = useState<string>(boot.githubToken);
   const [showToken, setShowToken] = useState<boolean>(false);
   const [verifying, setVerifying] = useState<boolean>(false);
 
   // GitHub OAuth (1-click Web OAuth + Device Flow fallback) state
   const [oauthClientIdInput, setOauthClientIdInput] = useState<string>(
-    DEFAULT_GITHUB_OAUTH_CLIENT_ID
+    boot.githubOAuthClientId || DEFAULT_GITHUB_OAUTH_CLIENT_ID
   );
   const [oauthExchangeUrlInput, setOauthExchangeUrlInput] = useState<string>(
-    DEFAULT_GITHUB_OAUTH_EXCHANGE_URL
+    boot.githubOAuthExchangeUrl ?? DEFAULT_GITHUB_OAUTH_EXCHANGE_URL
   );
   const [signingInWebOAuth, setSigningInWebOAuth] = useState<boolean>(false);
   const [copiedRedirectUri, setCopiedRedirectUri] = useState<boolean>(false);
@@ -181,14 +195,14 @@ export function Options(): React.ReactElement {
   const [authSuccess, setAuthSuccess] = useState<string | null>(null);
   const [authCheckState, setAuthCheckState] = useState<
     'idle' | 'checking' | 'valid' | 'expired' | 'error'
-  >('idle');
+  >(() => (boot.githubToken.trim() || boot.githubUser ? 'checking' : 'idle'));
   const [authCheckError, setAuthCheckError] = useState<string | null>(null);
   const authCheckGenRef = useRef<number>(0);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
   // Linear integration state
-  const [linearSlugInput, setLinearSlugInput] = useState<string>('');
-  const [linearApiKeyInput, setLinearApiKeyInput] = useState<string>('');
+  const [linearSlugInput, setLinearSlugInput] = useState<string>(boot.linearWorkspaceSlug);
+  const [linearApiKeyInput, setLinearApiKeyInput] = useState<string>(boot.linearApiKey);
   const [showLinearKey, setShowLinearKey] = useState<boolean>(false);
   const [linearTeams, setLinearTeams] = useState<LinearTeam[]>([]);
   const [loadingLinearTeams, setLoadingLinearTeams] = useState<boolean>(false);
@@ -267,8 +281,20 @@ export function Options(): React.ReactElement {
     }
   }, []);
 
+  const hasInitialSettingsRef = useRef<boolean>(Boolean(initialSettings));
+  const initialShouldCheckAuthRef = useRef<boolean>(
+    Boolean(boot.githubToken.trim() || boot.githubUser)
+  );
+
   useEffect(() => {
     void (async () => {
+      if (hasInitialSettingsRef.current) {
+        if (initialShouldCheckAuthRef.current) {
+          void runAuthCheck();
+        }
+        return;
+      }
+
       const res = await sendRuntimeMessage({ type: 'GET_SETTINGS' });
       if (res.ok && res.settings) {
         setSettings(res.settings);
@@ -277,14 +303,8 @@ export function Options(): React.ReactElement {
         setOauthExchangeUrlInput(res.settings.githubOAuthExchangeUrl ?? '');
         setLinearSlugInput(res.settings.linearWorkspaceSlug);
         setLinearApiKeyInput(res.settings.linearApiKey);
-        const savedToken = res.settings.githubToken.trim();
-        if (
-          savedToken &&
-          (/^(?:github_pat_|ghp_)/.test(savedToken) || !res.settings.githubOAuthClientId)
-        ) {
-          setAuthTab('pat');
-        }
-        if (savedToken || res.settings.githubUser) {
+        setAuthTab(inferInitialAuthTab(res.settings));
+        if (res.settings.githubToken.trim() || res.settings.githubUser) {
           void runAuthCheck();
         }
       }
@@ -838,6 +858,16 @@ export function Options(): React.ReactElement {
     [settings.learnedRepoMap]
   );
 
+  const urlRulesOrderKey = useMemo(
+    () => settings.urlRules.map((rule) => rule.id).join(','),
+    [settings.urlRules]
+  );
+
+  const learnedHostsOrderKey = useMemo(
+    () => learnedHostEntries.map(([host]) => host).join(','),
+    [learnedHostEntries]
+  );
+
   const isGithubConnected = Boolean(settings.githubUser || settings.githubToken.trim());
   const hasWebOAuth = Boolean(oauthExchangeUrlInput.trim());
 
@@ -1063,6 +1093,7 @@ export function Options(): React.ReactElement {
                         {authTab === 'oauth' && (
                           <motion.span
                             layoutId="options-auth-tab"
+                            layoutDependency={authTab}
                             className="segmented-pill"
                             style={{ borderRadius: 6 }}
                             transition={PILL_SPRING}
@@ -1087,6 +1118,7 @@ export function Options(): React.ReactElement {
                         {authTab === 'pat' && (
                           <motion.span
                             layoutId="options-auth-tab"
+                            layoutDependency={authTab}
                             className="segmented-pill"
                             style={{ borderRadius: 6 }}
                             transition={PILL_SPRING}
@@ -1663,7 +1695,8 @@ export function Options(): React.ReactElement {
                         return (
                           <motion.div
                             key={rule.id}
-                            layout
+                            layout="position"
+                            layoutDependency={urlRulesOrderKey}
                             initial={{ opacity: 0, y: 6 }}
                             animate={{ opacity: rule.enabled ? 1 : 0.6, y: 0 }}
                             exit={{ opacity: 0, y: -6 }}
@@ -1773,7 +1806,8 @@ export function Options(): React.ReactElement {
                         {learnedHostEntries.map(([hostTemplate, entry]) => (
                           <motion.div
                             key={hostTemplate}
-                            layout
+                            layout="position"
+                            layoutDependency={learnedHostsOrderKey}
                             initial={{ opacity: 0, y: 4 }}
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: -4 }}
@@ -1995,6 +2029,7 @@ export function Options(): React.ReactElement {
                             {isActive && (
                               <motion.span
                                 layoutId="options-review-mode-pill"
+                                layoutDependency={settings.reviewMode}
                                 className="segmented-pill"
                                 style={{ borderRadius: 6 }}
                                 transition={PILL_SPRING}
@@ -2068,6 +2103,7 @@ export function Options(): React.ReactElement {
                             {isActive && (
                               <motion.span
                                 layoutId="options-ide-pill"
+                                layoutDependency={settings.ideScheme}
                                 className="segmented-pill"
                                 style={{ borderRadius: 6 }}
                                 transition={PILL_SPRING}
@@ -2160,6 +2196,7 @@ export function Options(): React.ReactElement {
                             {isActive && (
                               <motion.span
                                 layoutId="options-persona-pill"
+                                layoutDependency={settings.demoPersona}
                                 className="segmented-pill"
                                 style={{ borderRadius: 6 }}
                                 transition={PILL_SPRING}

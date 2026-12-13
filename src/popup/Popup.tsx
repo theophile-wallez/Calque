@@ -731,6 +731,7 @@ export function Popup(): React.ReactElement {
                     {isActive && (
                       <motion.span
                         layoutId="popup-persona-pill"
+                        layoutDependency={settings.demoPersona}
                         className="segmented-pill"
                         style={{ borderRadius: 5 }}
                         transition={PILL_SPRING}
