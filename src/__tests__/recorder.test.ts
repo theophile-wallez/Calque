@@ -477,5 +477,17 @@ describe('recorder', () => {
       const tether = computePinTetherGeometry({ x: 500, y: 340 }, card);
       expect(tether).toBeNull();
     });
+
+    it('glides continuously around the rounded corner with zero teleport jump', () => {
+      let prev = computePinTetherGeometry({ x: 300, y: 660 }, card);
+      expect(prev).not.toBeNull();
+      for (let x = 301; x <= 460; x += 2) {
+        const curr = computePinTetherGeometry({ x, y: 660 }, card);
+        expect(curr).not.toBeNull();
+        const jump = Math.hypot(curr!.endX - prev!.endX, curr!.endY - prev!.endY);
+        expect(jump).toBeLessThan(2.5);
+        prev = curr;
+      }
+    });
   });
 });

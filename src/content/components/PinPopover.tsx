@@ -299,9 +299,11 @@ export interface TetherGeometry {
 }
 
 /**
- * Computes a smooth cubic Bezier tether from the center of the 32×32 teardrop
- * pin marker (whose tip sits at `pinPos`) to the closest facing edge of the
- * comment popover. Returns `null` when the pin marker lies inside the card.
+ * Computes a C1-continuous cubic Bezier tether from the 32×32 teardrop pin
+ * marker (whose tip sits at `pinPos`) to the exact closest point on the
+ * rounded-rectangle border (`border-radius: 14px`) of the comment popover.
+ * Glides smoothly around all four corners with zero edge-switch teleporting.
+ * Returns `null` when the pin marker lies inside or touches the card.
  */
 export function computePinTetherGeometry(
   pinPos: { x: number; y: number },
@@ -312,61 +314,53 @@ export function computePinTetherGeometry(
   const pinCenterY = pinPos.y - 16;
   const pinRadius = 17;
 
-  // Hide tether when the pin badge sits underneath the popover card itself
-  const pad = 4;
-  if (
-    pinCenterX >= card.left - pad &&
-    pinCenterX <= card.left + card.width + pad &&
-    pinCenterY >= card.top - pad &&
-    pinCenterY <= card.top + card.height + pad
-  ) {
+  // Match `.pinpr-popover { border-radius: 14px }`
+  const cornerRadius = Math.min(14, card.width / 2, card.height / 2);
+  const innerLeft = card.left + cornerRadius;
+  const innerRight = card.left + card.width - cornerRadius;
+  const innerTop = card.top + cornerRadius;
+  const innerBottom = card.top + card.height - cornerRadius;
+
+  // Closest point on the inset core rectangle -> exact closest point & outward normal on the rounded rect
+  const coreX = Math.max(innerLeft, Math.min(innerRight, pinCenterX));
+  const coreY = Math.max(innerTop, Math.min(innerBottom, pinCenterY));
+  const vx = pinCenterX - coreX;
+  const vy = pinCenterY - coreY;
+  const coreDist = Math.hypot(vx, vy);
+
+  // Hide tether when the pin badge lies inside or right against the popover card
+  if (coreDist <= cornerRadius + 4) {
     return null;
   }
 
-  const cardCenterX = card.left + card.width / 2;
-  const cardCenterY = card.top + card.height / 2;
-  const dx = pinCenterX - cardCenterX;
-  const dy = pinCenterY - cardCenterY;
-  const normX = Math.abs(dx) / Math.max(1, card.width / 2);
-  const normY = Math.abs(dy) / Math.max(1, card.height / 2);
-  const cornerInset = 22;
+  // Smooth outward unit normal (rotates continuously around every 14px corner arc)
+  const nx = vx / coreDist;
+  const ny = vy / coreDist;
 
-  let endX: number;
-  let endY: number;
-  let horizontal: boolean;
+  const endX = coreX + nx * cornerRadius;
+  const endY = coreY + ny * cornerRadius;
 
-  if (normX >= normY) {
-    horizontal = true;
-    endX = dx < 0 ? card.left : card.left + card.width;
-    endY = Math.max(
-      card.top + cornerInset,
-      Math.min(card.top + card.height - cornerInset, pinCenterY)
-    );
-  } else {
-    horizontal = false;
-    endY = dy < 0 ? card.top : card.top + card.height;
-    endX = Math.max(
-      card.left + cornerInset,
-      Math.min(card.left + card.width - cornerInset, pinCenterX)
-    );
-  }
-
-  const vx = endX - pinCenterX;
-  const vy = endY - pinCenterY;
-  const dist = Math.hypot(vx, vy);
+  const chordX = endX - pinCenterX;
+  const chordY = endY - pinCenterY;
+  const dist = Math.hypot(chordX, chordY);
   if (dist <= pinRadius + 4) {
     return null;
   }
 
-  const startX = pinCenterX + (vx / dist) * pinRadius;
-  const startY = pinCenterY + (vy / dist) * pinRadius;
+  const ux = chordX / dist;
+  const uy = chordY / dist;
+  const startX = pinCenterX + ux * pinRadius;
+  const startY = pinCenterY + uy * pinRadius;
 
-  const spanX = endX - startX;
-  const spanY = endY - startY;
-  const cp1x = horizontal ? startX + spanX * 0.45 : startX;
-  const cp1y = horizontal ? startY : startY + spanY * 0.45;
-  const cp2x = horizontal ? endX - spanX * 0.45 : endX;
-  const cp2y = horizontal ? endY : endY - spanY * 0.45;
+  const span = Math.hypot(endX - startX, endY - startY);
+  const handleLen = Math.min(span * 0.4, 96);
+
+  // Start handle leaves the circular pin marker radially along the chord;
+  // end handle arrives perpendicular to the popover's rounded border along `(nx, ny)`.
+  const cp1x = startX + ux * handleLen * 0.8;
+  const cp1y = startY + uy * handleLen * 0.8;
+  const cp2x = endX + nx * handleLen;
+  const cp2y = endY + ny * handleLen;
 
   const path = `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`;
   return { path, startX, startY, endX, endY };
