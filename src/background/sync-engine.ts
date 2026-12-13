@@ -1255,6 +1255,7 @@ export class SyncEngine {
       const submittedPins: PinThread[] = [];
       const submittedIdSet = new Set<string>();
       const failed: Array<{ pinId: string; error: string }> = [];
+      let sawUnauthorized = false;
       let lastSyncedAt = existingBefore?.lastSyncedAt ?? new Date().toISOString();
 
       for (const target of targets) {
@@ -1268,6 +1269,9 @@ export class SyncEngine {
           nextPins = upsertPinInList(nextPins, created);
           lastSyncedAt = now;
         } catch (err: unknown) {
+          if (err instanceof GithubApiError && err.status === 401) {
+            sawUnauthorized = true;
+          }
           const errorMessage = err instanceof Error ? err.message : String(err);
           failed.push({ pinId: target.id, error: errorMessage });
         }
@@ -1320,7 +1324,12 @@ export class SyncEngine {
       const state: SyncState = {
         pr,
         pins: nextPins,
-        status: failed.length > 0 && submittedPins.length === 0 ? 'error' : 'synced',
+        status:
+          failed.length > 0 && submittedPins.length === 0
+            ? sawUnauthorized
+              ? 'unauthenticated'
+              : 'error'
+            : 'synced',
         lastSyncedAt,
         ...(failed.length > 0
           ? {

@@ -529,4 +529,87 @@ describe('Security, MV3 & Hardening invariants', () => {
       }
     });
   });
+
+  describe('Live GitHub token check (CHECK_AUTH_STATUS)', () => {
+    it('blocks content-script senders from calling CHECK_AUTH_STATUS', async () => {
+      const contentScriptSender = {
+        tab: { id: 9 },
+        url: 'https://untrusted.example.com/page',
+      } as chrome.runtime.MessageSender;
+
+      const res = await handleRuntimeMessage({ type: 'CHECK_AUTH_STATUS' }, contentScriptSender);
+      expect(res.ok).toBe(false);
+    });
+
+    it('reports disconnected, valid, expired (401), and transient error states accurately', async () => {
+      await saveSettings({ githubToken: '', githubUser: undefined });
+      const disconnected = await handleRuntimeMessage({ type: 'CHECK_AUTH_STATUS' });
+      expect(disconnected).toMatchObject({ ok: true, authState: 'disconnected' });
+
+      // Cached githubUser with empty token must report expired, never valid
+      await saveSettings({
+        githubToken: '',
+        githubUser: { login: 'alice', avatarUrl: 'https://avatars.githubusercontent.com/u/1' },
+      });
+      const missingToken = await handleRuntimeMessage({ type: 'CHECK_AUTH_STATUS' });
+      expect(missingToken).toMatchObject({ ok: true, authState: 'expired' });
+
+      // Expired/revoked token (HTTP 401 Bad credentials)
+      await saveSettings({
+        githubToken: 'ghu_expired_token',
+        githubUser: { login: 'alice', avatarUrl: 'https://avatars.githubusercontent.com/u/1' },
+      });
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Bad credentials' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      const expired = await handleRuntimeMessage({ type: 'CHECK_AUTH_STATUS' });
+      expect(expired).toMatchObject({
+        ok: true,
+        authState: 'expired',
+        status: 401,
+        error: 'Bad credentials',
+      });
+
+      // Valid token refreshes cached githubUser
+      fetchSpy.mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            login: 'alice',
+            name: 'Alice Updated',
+            avatar_url: 'https://avatars.githubusercontent.com/u/1?v=5',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      );
+      const valid = await handleRuntimeMessage({ type: 'CHECK_AUTH_STATUS' });
+      expect(valid).toMatchObject({
+        ok: true,
+        authState: 'valid',
+        user: {
+          login: 'alice',
+          name: 'Alice Updated',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/1?v=5',
+        },
+      });
+
+      // Transient 503 should report 'error', not 'expired'
+      fetchSpy.mockResolvedValueOnce(
+        new Response(JSON.stringify({ message: 'Service Unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      const transient = await handleRuntimeMessage({ type: 'CHECK_AUTH_STATUS' });
+      expect(transient).toMatchObject({
+        ok: true,
+        authState: 'error',
+        status: 503,
+      });
+
+      await saveSettings({ githubToken: '', githubUser: undefined });
+    });
+  });
 });

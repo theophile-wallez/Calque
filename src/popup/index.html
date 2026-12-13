@@ -279,12 +279,33 @@
         background-color: var(--warning-bg);
       }
 
+      .auth-chip.expired {
+        padding-left: 9px;
+        color: var(--error-text);
+        border-color: var(--error-border);
+        background-color: var(--error-bg);
+      }
+
       .status-dot {
         width: 6px;
         height: 6px;
         border-radius: 999px;
         background-color: var(--warning-dot);
         flex-shrink: 0;
+      }
+
+      .status-dot.expired {
+        background-color: var(--error-dot);
+      }
+
+      .connect-cta.expired {
+        color: var(--error-text);
+        border-color: var(--error-border);
+        background-color: var(--error-bg);
+      }
+
+      .connect-cta.expired .connect-cta-arrow {
+        color: var(--error-text);
       }
 
       .auth-avatar {

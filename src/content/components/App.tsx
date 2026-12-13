@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   GitPullRequest,
   Info,
+  LogIn,
   MessageSquare,
   RefreshCw,
   Settings,
@@ -346,6 +347,16 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function isUnauthenticatedError(error: string, status?: number): boolean {
+  if (status === 401) return true;
+  const lower = error.toLowerCase();
+  return (
+    lower.includes('bad credentials') ||
+    lower.includes('token') ||
+    lower.includes('auth')
+  );
 }
 
 function formatRuntimeError(raw: string): string {
@@ -1222,14 +1233,22 @@ const AppInner: React.FC<AppProps> = ({
           );
         }
       } else {
-        const unauth =
-          res.status === 401 ||
-          res.error.toLowerCase().includes('token') ||
-          res.error.toLowerCase().includes('auth');
+        const unauth = isUnauthenticatedError(res.error, res.status);
         setSyncStatus(unauth ? 'unauthenticated' : 'error');
         setSyncError(res.error);
         if (!opts?.silent) {
-          pushToast(res.error, 'error', 4500);
+          const hadCreds = Boolean(
+            settingsRef.current.hasGithubToken || settingsRef.current.githubUser
+          );
+          pushToast(
+            unauth
+              ? hadCreds
+                ? 'GitHub session expired — re-authenticate in Calque Settings'
+                : 'GitHub not connected — sign in via Calque Settings'
+              : res.error,
+            'error',
+            4500
+          );
         }
       }
     },
@@ -2710,7 +2729,7 @@ const AppInner: React.FC<AppProps> = ({
           return reverted;
         });
         setActivePinId(null);
-        setSyncStatus('error');
+        setSyncStatus(isUnauthenticatedError(res.error, res.status) ? 'unauthenticated' : 'error');
         setSyncError(res.error);
         pushToast(`Failed to post pin: ${res.error}`, 'error', 4500);
       }
@@ -2924,7 +2943,9 @@ const AppInner: React.FC<AppProps> = ({
             }
           }
         } else {
-          setSyncStatus('error');
+          setSyncStatus(
+            isUnauthenticatedError(res.error, res.status) ? 'unauthenticated' : 'error'
+          );
           setSyncError(res.error);
           setReviewError(res.error);
           setReviewItemErrors((prev) => ({ ...prev, [pin.id]: res.error }));
@@ -3056,7 +3077,9 @@ const AppInner: React.FC<AppProps> = ({
             }
           }
         } else {
-          setSyncStatus('error');
+          setSyncStatus(
+            isUnauthenticatedError(res.error, res.status) ? 'unauthenticated' : 'error'
+          );
           setSyncError(res.error);
           setReviewError(res.error);
           pushToast(`Failed to submit review: ${res.error}`, 'error', 5500);
@@ -4340,9 +4363,49 @@ const AppInner: React.FC<AppProps> = ({
                 </button>
               </div>
 
-              {syncError && (
-                <div style={{ fontSize: 11.5, color: '#fca5a5' }}>{syncError}</div>
-              )}
+              {syncStatus === 'unauthenticated' && !pr?.isDemo ? (
+                <div className="pinpr-config-alert" role="alert">
+                  <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1, color: '#f87171' }} />
+                  <div className="pinpr-config-alert-body">
+                    <div className="pinpr-config-alert-title">
+                      {settings.hasGithubToken || settings.githubUser
+                        ? 'GitHub session expired'
+                        : 'GitHub not connected'}
+                    </div>
+                    <div className="pinpr-config-alert-desc">
+                      {settings.hasGithubToken || settings.githubUser
+                        ? `GitHub rejected your stored token${
+                            syncError ? ` (${syncError})` : ''
+                          }. Re-authenticate in Settings to resume syncing.`
+                        : 'Sign in with GitHub in Calque Settings to sync comments on this PR.'}
+                    </div>
+                    {!standalone && (
+                      <div>
+                        <button
+                          type="button"
+                          className="pinpr-btn pinpr-btn--primary pinpr-btn--sm"
+                          onClick={() => {
+                            setPrConfigOpen(false);
+                            void sendRuntimeMessage({ type: 'OPEN_OPTIONS' });
+                          }}
+                        >
+                          <LogIn size={11} />
+                          {settings.hasGithubToken || settings.githubUser
+                            ? 'Re-authenticate'
+                            : 'Connect GitHub'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : syncError ? (
+                <div className="pinpr-config-alert" role="alert">
+                  <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1, color: '#f87171' }} />
+                  <div className="pinpr-config-alert-body">
+                    <div className="pinpr-config-alert-desc">{syncError}</div>
+                  </div>
+                </div>
+              ) : null}
 
               <div style={{ display: 'flex', gap: 6 }}>
                 <input

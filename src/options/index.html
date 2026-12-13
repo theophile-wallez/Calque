@@ -327,6 +327,29 @@
         background-color: var(--success-dot);
       }
 
+      .status-dot.expired {
+        background-color: var(--error-dot);
+      }
+
+      .status-dot.warning {
+        background-color: var(--warning-dot);
+      }
+
+      .status-dot.checking {
+        background-color: var(--text-muted);
+        animation: status-pulse 1.2s ease-in-out infinite;
+      }
+
+      @keyframes status-pulse {
+        0%,
+        100% {
+          opacity: 0.35;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+
       .sidebar-status-label {
         overflow: hidden;
         text-overflow: ellipsis;
@@ -544,6 +567,25 @@
         gap: 5px;
         font-size: 11.5px;
         color: var(--success-text);
+      }
+
+      .connected-meta.expired {
+        color: var(--error-text);
+      }
+
+      .connected-meta.warning {
+        color: var(--warning-text);
+      }
+
+      .connected-meta.checking {
+        color: var(--text-muted);
+      }
+
+      .connected-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
       }
 
       /* Auth panel */

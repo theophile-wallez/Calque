@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -18,6 +18,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import type {
   DiscoveredPrCandidate,
   ExtensionSettings,
+  GithubAuthCheckState,
   GithubUser,
   PrRef,
   RuntimeMessage,
@@ -58,6 +59,8 @@ interface RuntimeOkResponse {
   ok: true;
   settings?: ExtensionSettings;
   user?: GithubUser;
+  authState?: GithubAuthCheckState;
+  error?: string;
   pr?: PrRef | null;
   source?: 'rule' | 'learned' | 'discovered' | 'manual' | 'ambiguous' | 'none';
   matchedRuleId?: string;
@@ -119,6 +122,8 @@ export function Popup(): React.ReactElement {
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
   const [signingIn, setSigningIn] = useState<boolean>(false);
+  const [authExpired, setAuthExpired] = useState<boolean>(false);
+  const authCheckGenRef = useRef<number>(0);
 
   const loadState = useCallback(async () => {
     const [settingsRes, activeTabs] = await Promise.all([
@@ -130,6 +135,23 @@ export function Popup(): React.ReactElement {
 
     if (settingsRes.ok && settingsRes.settings) {
       setSettings(settingsRes.settings);
+      if (settingsRes.settings.githubToken.trim() || settingsRes.settings.githubUser) {
+        const gen = ++authCheckGenRef.current;
+        void sendRuntimeMessage({ type: 'CHECK_AUTH_STATUS' }).then((checkRes) => {
+          if (authCheckGenRef.current !== gen || !checkRes.ok) return;
+          if (checkRes.authState === 'expired') {
+            setAuthExpired(true);
+          } else if (checkRes.authState === 'valid') {
+            setAuthExpired(false);
+            if (checkRes.settings) {
+              setSettings(checkRes.settings);
+            }
+          }
+        });
+      } else {
+        authCheckGenRef.current += 1;
+        setAuthExpired(false);
+      }
     }
 
     const activeTab = activeTabs[0];
@@ -170,6 +192,9 @@ export function Popup(): React.ReactElement {
 
   useEffect(() => {
     void loadState();
+    return () => {
+      authCheckGenRef.current += 1;
+    };
   }, [loadState]);
 
   const openOptions = () => {
@@ -202,6 +227,8 @@ export function Popup(): React.ReactElement {
       if (res.settings) {
         setSettings(res.settings);
       }
+      authCheckGenRef.current += 1;
+      setAuthExpired(false);
       const login = res.user?.login ?? res.settings?.githubUser?.login;
       setInfoMsg(login ? `Connected as @${login}` : 'Connected to GitHub');
       await loadState();
@@ -450,7 +477,7 @@ export function Popup(): React.ReactElement {
               </AnimatePresence>
             </button>
 
-            {settings.githubUser ? (
+            {settings.githubUser && !authExpired ? (
               <button
                 type="button"
                 className="auth-chip"
@@ -463,6 +490,16 @@ export function Popup(): React.ReactElement {
                   className="auth-avatar"
                 />
                 <span className="auth-login">@{settings.githubUser.login}</span>
+              </button>
+            ) : authExpired ? (
+              <button
+                type="button"
+                className="auth-chip expired"
+                onClick={openOptions}
+                title="GitHub session expired — click to re-authenticate in Settings"
+              >
+                <span className="status-dot expired" aria-hidden="true" />
+                <span>Session expired</span>
               </button>
             ) : (
               <button
@@ -478,10 +515,10 @@ export function Popup(): React.ReactElement {
           </div>
         </header>
 
-        {!settings.githubUser && (
+        {(!settings.githubUser || authExpired) && (
           <button
             type="button"
-            className="connect-cta"
+            className={`connect-cta ${authExpired ? 'expired' : ''}`}
             disabled={signingIn || busy}
             onClick={() => void handleConnectGithub()}
             style={signingIn ? { opacity: 0.7, cursor: 'wait' } : undefined}
@@ -496,10 +533,18 @@ export function Popup(): React.ReactElement {
                 >
                   <RefreshCw size={13} />
                 </motion.span>
+              ) : authExpired ? (
+                <AlertCircle size={13} />
               ) : (
                 <LogIn size={13} />
               )}
-              <span>{signingIn ? 'Signing in...' : 'Connect with GitHub'}</span>
+              <span>
+                {signingIn
+                  ? 'Signing in...'
+                  : authExpired
+                    ? 'GitHub session expired — Re-authenticate'
+                    : 'Connect with GitHub'}
+              </span>
             </span>
             <span className="connect-cta-arrow" aria-hidden="true">
               <ArrowRight size={13} />

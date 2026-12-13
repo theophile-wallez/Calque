@@ -418,10 +418,13 @@ export interface SubmitReviewBatchResult {
   summaryPosted?: boolean;
 }
 
+export type GithubAuthCheckState = 'disconnected' | 'valid' | 'expired' | 'error';
+
 export type RuntimeMessage =
   | { type: 'GET_SETTINGS' }
   | { type: 'SAVE_SETTINGS'; settings: Partial<ExtensionSettings> }
   | { type: 'VERIFY_TOKEN'; token: string }
+  | { type: 'CHECK_AUTH_STATUS' }
   | { type: 'START_DEVICE_FLOW'; clientId: string }
   | { type: 'POLL_DEVICE_FLOW'; clientId: string; deviceCode: string }
   | { type: 'START_WEB_OAUTH_FLOW'; clientId?: string; exchangeUrl?: string }

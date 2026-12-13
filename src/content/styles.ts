@@ -149,17 +149,28 @@ export const PINPR_STYLES = /* css */ `
 
 .calque-rolling-text {
   position: relative;
-  display: inline-flex;
+  display: inline-grid;
   align-items: center;
+  justify-items: center;
   overflow: hidden;
   padding: 2px 0;
   margin: -2px 0;
   line-height: 1.2;
 }
 
+.calque-rolling-sizer {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}
+
 .calque-rolling-word {
+  grid-area: 1 / 1;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   white-space: pre;
 }
 
@@ -2523,6 +2534,40 @@ export const PINPR_STYLES = /* css */ `
 .pinpr-config-hint {
   font-size: 11.5px;
   color: var(--pinpr-text-muted);
+}
+
+.pinpr-config-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 9px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.28);
+  color: #fecaca;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.pinpr-config-alert-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pinpr-config-alert-title {
+  font-weight: 600;
+  color: #fee2e2;
+  font-size: 11.5px;
+}
+
+.pinpr-config-alert-desc {
+  color: #fca5a5;
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-word;
 }
 
 /* ==================== Sonner-Style Stacked Notifications ==================== */

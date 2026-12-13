@@ -142,24 +142,36 @@ const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 const ACTIVE_PILL_TRANSITION = { type: 'spring' as const, duration: 0.3, bounce: 0.12 };
 const INDEPENDENT_PILL_TRANSITION = { duration: 0.16, ease: EASE_OUT };
 const TAP_TRANSITION = { duration: 0.12, ease: EASE_OUT };
-const ROLLING_SPRING = { type: 'spring' as const, duration: 0.32, bounce: 0 };
-const LETTER_ROLL_Y = 12;
+const ROLLING_SPRING = { type: 'spring' as const, duration: 0.28, bounce: 0 };
+const LETTER_ROLL_Y = 10;
+const DISCARD_LABELS = ['Discard all', 'Confirm?'] as const;
+const PERSONA_LABELS = ['Designer', 'Dev'] as const;
 
 interface RollingTextProps {
   text: string;
   direction?: 1 | -1;
+  /** Candidate labels that share this slot — reserves the widest label's width to eliminate layout shift. */
+  labels?: readonly string[];
 }
 
 /**
- * Staggered per-letter vertical reel transition (no overshoot, smooth width tracking).
- * Respects outer `<MotionConfig reducedMotion="user">` automatically.
+ * Shadow-DOM-safe staggered per-letter vertical reel transition.
+ * Uses CSS `inline-grid` (`grid-area: 1 / 1`) with invisible sizers instead of `AnimatePresence mode="popLayout"`
+ * (whose injected `<style>` rules target `document.head` and do not pierce Shadow DOM boundaries),
+ * keeping the pill width and surrounding toolbar completely still during transitions.
  */
-const RollingText: React.FC<RollingTextProps> = ({ text, direction = 1 }) => {
+const RollingText: React.FC<RollingTextProps> = ({ text, direction = 1, labels }) => {
   const chars = Array.from(text);
+  const sizerLabels = labels && labels.length > 0 ? labels : [text];
 
   return (
-    <motion.span layout className="calque-rolling-text" transition={ROLLING_SPRING}>
-      <AnimatePresence mode="popLayout" initial={false} custom={direction}>
+    <span className="calque-rolling-text">
+      {sizerLabels.map((label) => (
+        <span key={label} className="calque-rolling-sizer" aria-hidden="true">
+          {label}
+        </span>
+      ))}
+      <AnimatePresence initial={false} custom={direction}>
         <motion.span
           key={text}
           className="calque-rolling-word"
@@ -183,7 +195,7 @@ const RollingText: React.FC<RollingTextProps> = ({ text, direction = 1 }) => {
                 initial: (dir: number) => ({
                   y: dir * LETTER_ROLL_Y,
                   opacity: 0,
-                  filter: 'blur(2px)',
+                  filter: 'blur(1.5px)',
                 }),
                 animate: {
                   y: 0,
@@ -191,13 +203,13 @@ const RollingText: React.FC<RollingTextProps> = ({ text, direction = 1 }) => {
                   filter: 'blur(0px)',
                   transition: {
                     ...ROLLING_SPRING,
-                    delay: idx * 0.016,
+                    delay: idx * 0.014,
                   },
                 },
                 exit: (dir: number) => ({
                   y: -dir * LETTER_ROLL_Y,
                   opacity: 0,
-                  filter: 'blur(2px)',
+                  filter: 'blur(1.5px)',
                   transition: {
                     duration: 0.14,
                     ease: EASE_OUT,
@@ -212,7 +224,7 @@ const RollingText: React.FC<RollingTextProps> = ({ text, direction = 1 }) => {
         </motion.span>
       </AnimatePresence>
       <span className="calque-sr-only">{text}</span>
-    </motion.span>
+    </span>
   );
 };
 
@@ -572,7 +584,9 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
       : 'PR Inbox';
 
   const prTooltipLabel = pr
-    ? `${pr.owner}/${pr.repo}#${pr.prNumber} · ${syncStatus}`
+    ? `${pr.owner}/${pr.repo}#${pr.prNumber} · ${
+        syncStatus === 'unauthenticated' ? 'sign in required' : syncStatus
+      }`
     : 'Link a GitHub PR';
 
   return (
@@ -845,10 +859,8 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
               <div className="calque-review-sheet-footer">
                 <motion.button
                   type="button"
-                  layout
-                  transition={ROLLING_SPRING}
-                  style={{ borderRadius: 8 }}
                   whileTap={{ scale: 0.96 }}
+                  transition={TAP_TRANSITION}
                   className={`calque-review-discard-btn ${
                     confirmDiscardAll ? 'calque-review-discard-btn--confirm' : ''
                   }`}
@@ -861,7 +873,6 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                   }
                 >
                   <motion.span
-                    layout="position"
                     className="calque-rolling-icon"
                     animate={confirmDiscardAll ? { rotate: [0, -10, 8, -4, 0] } : { rotate: 0 }}
                     transition={{ duration: 0.28, ease: EASE_OUT }}
@@ -871,6 +882,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                   <RollingText
                     text={confirmDiscardAll ? 'Confirm?' : 'Discard all'}
                     direction={confirmDiscardAll ? 1 : -1}
+                    labels={DISCARD_LABELS}
                   />
                 </motion.button>
 
@@ -1245,10 +1257,8 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
         {pr?.isDemo && (
           <motion.button
             type="button"
-            layout
-            transition={ROLLING_SPRING}
-            style={{ borderRadius: 999 }}
             whileTap={{ scale: 0.96 }}
+            transition={TAP_TRANSITION}
             className="pinpr-persona-pill"
             onClick={onToggleDemoPersona}
             onMouseEnter={() => handleToolEnter('persona')}
@@ -1257,18 +1267,13 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
             onBlur={() => handleToolLeave('persona')}
             aria-label={`Switch demo persona (currently ${demoPersona})`}
           >
-            <motion.span
-              layout="position"
-              className="calque-rolling-icon"
-              animate={{ scale: [1, 0.86, 1] }}
-              key={demoPersona}
-              transition={{ duration: 0.24, ease: EASE_OUT }}
-            >
+            <span className="calque-rolling-icon">
               <UserRound size={12} />
-            </motion.span>
+            </span>
             <RollingText
               text={demoPersona === 'Designer' ? 'Designer' : 'Dev'}
               direction={demoPersona === 'Designer' ? -1 : 1}
+              labels={PERSONA_LABELS}
             />
             {renderTooltip('persona', 'Switch persona · Designer ↔ Dev')}
           </motion.button>

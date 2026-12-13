@@ -29,6 +29,7 @@ import { saveSettings as saveSettingsDirect } from '../shared/storage';
 import type {
   DeviceFlowStartResult,
   ExtensionSettings,
+  GithubAuthCheckState,
   GithubUser,
   IdeScheme,
   LinearTeam,
@@ -71,6 +72,7 @@ interface RuntimeOkResponse {
   ok: true;
   settings?: ExtensionSettings;
   user?: GithubUser;
+  authState?: GithubAuthCheckState;
   deviceCode?: string;
   userCode?: string;
   verificationUri?: string;
@@ -177,6 +179,11 @@ export function Options(): React.ReactElement {
 
   const [authError, setAuthError] = useState<string | null>(null);
   const [authSuccess, setAuthSuccess] = useState<string | null>(null);
+  const [authCheckState, setAuthCheckState] = useState<
+    'idle' | 'checking' | 'valid' | 'expired' | 'error'
+  >('idle');
+  const [authCheckError, setAuthCheckError] = useState<string | null>(null);
+  const authCheckGenRef = useRef<number>(0);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
   // Linear integration state
@@ -229,6 +236,37 @@ export function Options(): React.ReactElement {
     }
   }, []);
 
+  const runAuthCheck = useCallback(async () => {
+    const gen = ++authCheckGenRef.current;
+    setAuthCheckState('checking');
+    setAuthCheckError(null);
+    const res = await sendRuntimeMessage({ type: 'CHECK_AUTH_STATUS' });
+    if (authCheckGenRef.current !== gen) return;
+    if (!res.ok) {
+      setAuthCheckState('error');
+      setAuthCheckError(res.error);
+      return;
+    }
+    if (res.authState === 'valid') {
+      if (res.settings) {
+        setSettings(res.settings);
+      } else if (res.user) {
+        setSettings((prev) => ({ ...prev, githubUser: res.user }));
+      }
+      setAuthCheckState('valid');
+      setAuthCheckError(null);
+    } else if (res.authState === 'expired') {
+      setAuthCheckState('expired');
+      setAuthCheckError(res.error ?? 'Bad credentials');
+    } else if (res.authState === 'disconnected') {
+      setAuthCheckState('idle');
+      setAuthCheckError(null);
+    } else {
+      setAuthCheckState('error');
+      setAuthCheckError(res.error ?? 'Could not verify GitHub session');
+    }
+  }, []);
+
   useEffect(() => {
     void (async () => {
       const res = await sendRuntimeMessage({ type: 'GET_SETTINGS' });
@@ -239,13 +277,21 @@ export function Options(): React.ReactElement {
         setOauthExchangeUrlInput(res.settings.githubOAuthExchangeUrl ?? '');
         setLinearSlugInput(res.settings.linearWorkspaceSlug);
         setLinearApiKeyInput(res.settings.linearApiKey);
-        if (res.settings.githubToken && !res.settings.githubOAuthClientId) {
+        const savedToken = res.settings.githubToken.trim();
+        if (
+          savedToken &&
+          (/^(?:github_pat_|ghp_)/.test(savedToken) || !res.settings.githubOAuthClientId)
+        ) {
           setAuthTab('pat');
+        }
+        if (savedToken || res.settings.githubUser) {
+          void runAuthCheck();
         }
       }
     })();
 
     return () => {
+      authCheckGenRef.current += 1;
       stopDevicePolling();
       if (clientIdSaveTimerRef.current !== null) {
         window.clearTimeout(clientIdSaveTimerRef.current);
@@ -266,7 +312,7 @@ export function Options(): React.ReactElement {
         window.clearTimeout(copiedRedirectTimerRef.current);
       }
     };
-  }, [stopDevicePolling]);
+  }, [runAuthCheck, stopDevicePolling]);
 
   // Scroll-spy for sidebar navigation
   useEffect(() => {
@@ -403,6 +449,9 @@ export function Options(): React.ReactElement {
         setSettings(res.settings);
         setTokenInput(res.settings.githubToken);
       }
+      authCheckGenRef.current += 1;
+      setAuthCheckState('valid');
+      setAuthCheckError(null);
       const login = res.user?.login ?? res.settings?.githubUser?.login;
       setAuthSuccess(login ? `Signed in with GitHub as @${login}` : 'Signed in with GitHub');
       flashSaved('GitHub connected');
@@ -448,6 +497,9 @@ export function Options(): React.ReactElement {
               setSettings(res.settings);
               setTokenInput(res.settings.githubToken);
             }
+            authCheckGenRef.current += 1;
+            setAuthCheckState('valid');
+            setAuthCheckError(null);
             const login = res.user?.login ?? res.settings?.githubUser?.login;
             setAuthSuccess(
               login ? `Signed in with GitHub as @${login}` : 'Signed in with GitHub'
@@ -608,6 +660,9 @@ export function Options(): React.ReactElement {
         { githubToken: trimmed, githubUser: verifyRes.user },
         'GitHub connected'
       );
+      authCheckGenRef.current += 1;
+      setAuthCheckState('valid');
+      setAuthCheckError(null);
       setAuthSuccess(`Verified and connected as @${verifyRes.user.login}`);
     } finally {
       setVerifying(false);
@@ -617,6 +672,9 @@ export function Options(): React.ReactElement {
   const handleClearToken = async () => {
     stopDevicePolling();
     setDeviceSession(null);
+    authCheckGenRef.current += 1;
+    setAuthCheckState('idle');
+    setAuthCheckError(null);
     setAuthError(null);
     setAuthSuccess(null);
     setTokenInput('');
@@ -851,11 +909,25 @@ export function Options(): React.ReactElement {
           <div className="sidebar-footer">
             <div className="sidebar-status">
               <span
-                className={`status-dot ${settings.githubUser ? 'connected' : ''}`}
+                className={`status-dot ${
+                  authCheckState === 'expired'
+                    ? 'expired'
+                    : authCheckState === 'error'
+                      ? 'warning'
+                      : authCheckState === 'checking'
+                        ? 'checking'
+                        : authCheckState === 'valid'
+                          ? 'connected'
+                          : ''
+                }`}
                 aria-hidden="true"
               />
               <span className="sidebar-status-label">
-                {settings.githubUser ? `@${settings.githubUser.login}` : 'Not connected'}
+                {authCheckState === 'expired'
+                  ? 'Session expired'
+                  : settings.githubUser
+                    ? `@${settings.githubUser.login}`
+                    : 'Not connected'}
               </span>
             </div>
             <span className="sidebar-version">v{APP_VERSION}</span>
@@ -908,20 +980,55 @@ export function Options(): React.ReactElement {
                               <span className="connected-fullname">{settings.githubUser.name}</span>
                             )}
                           </div>
-                          <div className="connected-meta">
-                            <span className="status-dot connected" aria-hidden="true" />
-                            <span>Connected to GitHub API</span>
-                          </div>
+                          {authCheckState === 'expired' ? (
+                            <div className="connected-meta expired">
+                              <span className="status-dot expired" aria-hidden="true" />
+                              <span>
+                                Session expired ({authCheckError ?? 'Bad credentials'}) —
+                                re-authenticate below
+                              </span>
+                            </div>
+                          ) : authCheckState === 'error' ? (
+                            <div className="connected-meta warning">
+                              <span className="status-dot warning" aria-hidden="true" />
+                              <span>
+                                Could not verify session
+                                {authCheckError ? ` (${authCheckError})` : ''}
+                              </span>
+                            </div>
+                          ) : authCheckState === 'checking' ? (
+                            <div className="connected-meta checking">
+                              <span className="status-dot checking" aria-hidden="true" />
+                              <span>Verifying GitHub session…</span>
+                            </div>
+                          ) : (
+                            <div className="connected-meta">
+                              <span className="status-dot connected" aria-hidden="true" />
+                              <span>Connected to GitHub API</span>
+                            </div>
+                          )}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        className="btn btn-danger btn-sm"
-                        onClick={() => void handleClearToken()}
-                      >
-                        <Trash2 size={13} />
-                        <span>Disconnect</span>
-                      </button>
+                      <div className="connected-actions">
+                        {authCheckState === 'error' && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-sm"
+                            onClick={() => void runAuthCheck()}
+                          >
+                            <RefreshCw size={12} />
+                            <span>Retry</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => void handleClearToken()}
+                        >
+                          <Trash2 size={13} />
+                          <span>Disconnect</span>
+                        </button>
+                      </div>
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -1384,6 +1491,24 @@ export function Options(): React.ReactElement {
                   </AnimatePresence>
 
                   <AnimatePresence initial={false}>
+                    {!authError && authCheckState === 'expired' && (
+                      <motion.div
+                        key="auth-expired"
+                        className="alert alert-error"
+                        role="alert"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                        <span>
+                          Your stored GitHub token was rejected by GitHub (
+                          {authCheckError ?? 'Bad credentials'}). Click{' '}
+                          <strong>Re-authenticate</strong> or paste a new PAT to resume syncing.
+                        </span>
+                      </motion.div>
+                    )}
                     {authError && (
                       <motion.div
                         key="auth-error"

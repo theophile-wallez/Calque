@@ -196,6 +196,56 @@ export async function handleRuntimeMessage(
       return { ok: true, user };
     }
 
+    case 'CHECK_AUTH_STATUS': {
+      if (!isExtensionPage) {
+        return {
+          ok: false,
+          error: 'CHECK_AUTH_STATUS is only allowed from Calque extension pages.',
+        };
+      }
+      const settings = await getSettings();
+      const token = settings.githubToken.trim();
+      if (!token) {
+        return {
+          ok: true,
+          authState: settings.githubUser ? 'expired' : 'disconnected',
+          ...(settings.githubUser
+            ? { error: 'GitHub token is missing. Please sign in again.' }
+            : {}),
+        };
+      }
+      try {
+        const client = new GithubClient(token);
+        const user = await client.verifyToken();
+        let updatedSettings = settings;
+        if (
+          !settings.githubUser ||
+          settings.githubUser.login !== user.login ||
+          settings.githubUser.avatarUrl !== user.avatarUrl ||
+          settings.githubUser.name !== user.name
+        ) {
+          updatedSettings = await saveSettings({ githubUser: user });
+        }
+        return { ok: true, authState: 'valid', user, settings: updatedSettings };
+      } catch (err: unknown) {
+        if (err instanceof GithubApiError && err.status === 401) {
+          return {
+            ok: true,
+            authState: 'expired',
+            status: 401,
+            error: err.message,
+          };
+        }
+        const errMessage = err instanceof Error ? err.message : String(err);
+        return {
+          ok: true,
+          authState: 'error',
+          ...(err instanceof GithubApiError ? { status: err.status } : {}),
+          error: errMessage,
+        };
+      }
+    }
+
     case 'START_DEVICE_FLOW': {
       if (!isExtensionPage) {
         return {
