@@ -70,6 +70,8 @@ export interface PinPopoverCreateProps {
   pendingCount?: number;
   pageTimeScale?: SlowMoRate;
   onUpdateDraftDrawing?: (drawing: AnchorDrawing) => void;
+  onPreviewMoveDraftPin?: (point: { x: number; y: number } | null) => void;
+  onMoveDraftPin?: (x: number, y: number) => void;
   onRecordMotion: () => void;
   onClearMotionClip?: () => void;
   onSubmit: (payload: CreatePinPayload, delivery: ReviewSubmissionMode) => void;
@@ -411,6 +413,8 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   const manualPosRef = useRef<{ left: number; top: number } | null>(null);
   manualPosRef.current = manualPos;
   const [isDragging, setIsDragging] = useState(false);
+  const [isDraggingPin, setIsDraggingPin] = useState(false);
+  const [draggingPinPos, setDraggingPinPos] = useState<{ x: number; y: number } | null>(null);
   const dragSessionRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -419,6 +423,13 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     startTop: number;
     width: number;
     height: number;
+  } | null>(null);
+  const pinDragSessionRef = useRef<{
+    pointerId: number;
+    offsetX: number;
+    offsetY: number;
+    lastX: number;
+    lastY: number;
   } | null>(null);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
     w: typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : 1280,
@@ -504,6 +515,108 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     manualPosRef.current = null;
     setManualPos(null);
   }, []);
+
+  const canDragDraftPin =
+    props.mode === 'create' &&
+    Boolean(props.onMoveDraftPin) &&
+    !props.anchor.drawing &&
+    !props.anchor.region;
+
+  const handlePinMarkerPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!canDragDraftPin || e.button !== 0) return;
+      e.stopPropagation();
+      e.preventDefault();
+
+      // Lock the comment popover in place while dragging the pin marker so the card stays still
+      if (!manualPosRef.current) {
+        const locked = { left: coords.left, top: coords.top };
+        manualPosRef.current = locked;
+        setManualPos(locked);
+      }
+
+      const startX = props.position.x;
+      const startY = props.position.y;
+      pinDragSessionRef.current = {
+        pointerId: e.pointerId,
+        offsetX: e.clientX - startX,
+        offsetY: e.clientY - startY,
+        lastX: startX,
+        lastY: startY,
+      };
+      setIsDraggingPin(true);
+      setDraggingPinPos({ x: startX, y: startY });
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+    },
+    [canDragDraftPin, coords.left, coords.top, props.position.x, props.position.y]
+  );
+
+  const handlePinMarkerPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const session = pinDragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      e.stopPropagation();
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+      const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const nextX = Math.max(4, Math.min(vw - 4, e.clientX - session.offsetX));
+      const nextY = Math.max(4, Math.min(vh - 4, e.clientY - session.offsetY));
+      session.lastX = nextX;
+      session.lastY = nextY;
+      setDraggingPinPos({ x: nextX, y: nextY });
+      if (props.mode === 'create') {
+        props.onPreviewMoveDraftPin?.({ x: nextX, y: nextY });
+      }
+    },
+    [props]
+  );
+
+  const handlePinMarkerPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const session = pinDragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      e.stopPropagation();
+      pinDragSessionRef.current = null;
+      setIsDraggingPin(false);
+      setDraggingPinPos(null);
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      if (props.mode === 'create') {
+        props.onPreviewMoveDraftPin?.(null);
+        props.onMoveDraftPin?.(session.lastX, session.lastY);
+      }
+    },
+    [props]
+  );
+
+  const handlePinMarkerPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const session = pinDragSessionRef.current;
+      if (!session || e.pointerId !== session.pointerId) return;
+      pinDragSessionRef.current = null;
+      setIsDraggingPin(false);
+      setDraggingPinPos(null);
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+      if (props.mode === 'create') {
+        props.onPreviewMoveDraftPin?.(null);
+      }
+    },
+    [props]
+  );
 
   // Create-mode state
   const [category, setCategory] = useState<PinCategory>(
@@ -640,6 +753,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   const originY = Math.max(0, Math.min(coords.height, Math.round(props.position.y - coords.top)));
   const transformOrigin = `${originX}px ${originY}px`;
 
+  const effectivePinPos = draggingPinPos ?? props.position;
   const showAnchorLink = props.mode === 'create' || props.isResolvedOnPage;
   const tetherColor =
     props.mode === 'create'
@@ -651,16 +765,17 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
           : props.pin.status === 'resolved'
             ? '#10B981'
             : (props.pin.anchor.drawing?.color ?? '#FA520F');
-  const tetherGeometry = showAnchorLink ? computePinTetherGeometry(props.position, coords) : null;
+  const tetherGeometry = showAnchorLink ? computePinTetherGeometry(effectivePinPos, coords) : null;
 
   const anchorPortal =
     portalTarget && showAnchorLink
       ? createPortal(
-          <div className="pinpr-popover-anchor-layer" aria-hidden="true">
+          <div className="pinpr-popover-anchor-layer">
             {tetherGeometry && (
               <svg
                 className="pinpr-popover-tether-svg"
                 viewBox={`0 0 ${viewportSize.w} ${viewportSize.h}`}
+                aria-hidden="true"
               >
                 <path
                   d={tetherGeometry.path}
@@ -673,9 +788,9 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                   d={tetherGeometry.path}
                   fill="none"
                   stroke={tetherColor}
-                  strokeWidth={isDragging ? '2.1' : '1.75'}
+                  strokeWidth={isDragging || isDraggingPin ? '2.1' : '1.75'}
                   strokeLinecap="round"
-                  opacity={isDragging ? 0.96 : 0.8}
+                  opacity={isDragging || isDraggingPin ? 0.96 : 0.8}
                 />
                 <circle
                   cx={tetherGeometry.endX}
@@ -691,24 +806,38 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             {props.mode === 'create' && (
               <div
                 className="pinpr-pin-anchor pinpr-pin-anchor--draft"
-                style={{ left: props.position.x, top: props.position.y }}
+                style={{ left: effectivePinPos.x, top: effectivePinPos.y }}
               >
                 <span
                   className="pinpr-draft-pin-tip"
                   style={{ backgroundColor: tetherColor }}
+                  aria-hidden="true"
                 />
                 <motion.div
-                  className="pinpr-pin-marker pinpr-pin-marker--draft"
+                  className={`pinpr-pin-marker pinpr-pin-marker--draft ${
+                    canDragDraftPin ? 'pinpr-pin-marker--draggable' : ''
+                  } ${isDraggingPin ? 'pinpr-pin-marker--dragging' : ''}`}
                   style={{
                     backgroundColor: tetherColor,
                     borderColor: tetherColor,
                   }}
+                  title={canDragDraftPin ? 'Drag to reposition pin' : undefined}
                   initial={{ opacity: 0, scale: 0.72 }}
-                  animate={{ opacity: 1, scale: 1 }}
+                  animate={{ opacity: 1, scale: isDraggingPin ? 1.08 : 1 }}
                   exit={{ opacity: 0, scale: 0.8 }}
-                  transition={{ type: 'spring', duration: 0.28, bounce: 0.2 }}
+                  transition={{ type: 'spring', duration: 0.24, bounce: 0.16 }}
+                  onPointerDown={handlePinMarkerPointerDown}
+                  onPointerMove={handlePinMarkerPointerMove}
+                  onPointerUp={handlePinMarkerPointerUp}
+                  onPointerCancel={handlePinMarkerPointerCancel}
+                  onClick={(e) => e.stopPropagation()}
                 >
-                  <span className="pinpr-pin-pulse pinpr-pin-pulse--draft" style={{ borderColor: tetherColor }} />
+                  {!isDraggingPin && (
+                    <span
+                      className="pinpr-pin-pulse pinpr-pin-pulse--draft"
+                      style={{ borderColor: tetherColor }}
+                    />
+                  )}
                   <span>{getInitials(props.author)}</span>
                 </motion.div>
               </div>

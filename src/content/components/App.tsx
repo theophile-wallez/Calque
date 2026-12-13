@@ -1564,6 +1564,123 @@ const AppInner: React.FC<AppProps> = ({
     return draftPin.position;
   }, [draftPin, layoutTick]);
 
+  const resolvePageElementAtPoint = useCallback((x: number, y: number): HTMLElement | null => {
+    if (typeof document === 'undefined') return null;
+    if (typeof document.elementsFromPoint === 'function') {
+      try {
+        const stack = document.elementsFromPoint(x, y);
+        for (const node of stack) {
+          if (node instanceof HTMLElement && !isInsidePinPrUi(node)) {
+            return node;
+          }
+          if (node instanceof Element && !isInsidePinPrUi(node) && node.parentElement && !isInsidePinPrUi(node.parentElement)) {
+            return node.parentElement;
+          }
+        }
+      } catch {
+        // Fallback below
+      }
+    }
+    return document.body;
+  }, []);
+
+  const handlePreviewMoveDraftPin = useCallback(
+    (point: { x: number; y: number } | null) => {
+      if (!point) {
+        setPinHoverTarget(null);
+        return;
+      }
+      const el = resolvePageElementAtPoint(point.x, point.y);
+      if (!el || el === document.body || el === document.documentElement) {
+        setPinHoverTarget(null);
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const tag = el.tagName.toLowerCase();
+      const testId = el.getAttribute('data-testid');
+      const cached = fiberCacheRef.current.get(el);
+      const label = cached?.reactComponent
+        ? `<${tag}> · ${cached.reactComponent}`
+        : testId
+          ? `<${tag}> [${testId}]`
+          : `<${tag}>`;
+      setPinHoverTarget({ rect, label });
+
+      if (!fiberCacheRef.current.has(el)) {
+        fiberCacheRef.current.set(el, {});
+        void queryReactComponentStack(el).then(({ reactComponent, debugSource }) => {
+          fiberCacheRef.current.set(el, { reactComponent, debugSource });
+        });
+      }
+    },
+    [resolvePageElementAtPoint]
+  );
+
+  const handleMoveDraftPin = useCallback(
+    (nextX: number, nextY: number) => {
+      setPinHoverTarget(null);
+      if (!draftPin) return;
+      const targetDraftId = draftPin.id;
+      const targetEl = resolvePageElementAtPoint(nextX, nextY) ?? draftPin.element;
+      if (!targetEl) return;
+
+      // Optimistically update the draft pin position & offsetRatio immediately so there is zero snap-back frame
+      const targetRect = targetEl.getBoundingClientRect();
+      const optimisticOffsetRatio = {
+        x:
+          targetRect.width > 0
+            ? Math.max(0, Math.min(1, (nextX - targetRect.left) / targetRect.width))
+            : 0.5,
+        y:
+          targetRect.height > 0
+            ? Math.max(0, Math.min(1, (nextY - targetRect.top) / targetRect.height))
+            : 0.5,
+      };
+      setDraftPin((prev) =>
+        prev && prev.id === targetDraftId
+          ? {
+              ...prev,
+              element: targetEl,
+              anchor: { ...prev.anchor, offsetRatio: optimisticOffsetRatio },
+              position: { x: nextX, y: nextY },
+            }
+          : prev
+      );
+
+      void (async () => {
+        const anchor = await createElementAnchor(targetEl, nextX, nextY);
+        const cachedFiber = fiberCacheRef.current.get(targetEl);
+        if (cachedFiber?.reactComponent && !anchor.reactComponent) {
+          anchor.reactComponent = cachedFiber.reactComponent;
+        }
+        if (cachedFiber?.debugSource && !anchor.debugSource) {
+          anchor.debugSource = cachedFiber.debugSource;
+        }
+        if (anchor.reactComponent || anchor.debugSource) {
+          fiberCacheRef.current.set(targetEl, {
+            reactComponent: anchor.reactComponent,
+            debugSource: anchor.debugSource,
+          });
+        }
+        const elementStyles = inspectElementStyles(targetEl);
+        setDraftPin((prev) => {
+          if (!prev || prev.id !== targetDraftId) return prev;
+          return {
+            ...prev,
+            element: targetEl,
+            anchor,
+            position: { x: nextX, y: nextY },
+            context: {
+              ...prev.context,
+              elementStyles,
+            },
+          };
+        });
+      })();
+    },
+    [draftPin, resolvePageElementAtPoint]
+  );
+
   // Finalize a captured motion clip (used by both manual stop and MotionRecorder onAutoStop)
   const finishMotionRecording = useCallback(
     (clip: MotionClip) => {
@@ -4235,6 +4352,8 @@ const AppInner: React.FC<AppProps> = ({
               reviewMode={settings.reviewMode ?? 'batch'}
               pendingCount={pendingPins.length}
               onUpdateDraftDrawing={handleUpdateDraftDrawing}
+              onPreviewMoveDraftPin={handlePreviewMoveDraftPin}
+              onMoveDraftPin={handleMoveDraftPin}
               onRecordMotion={() => startMotionRecording(true)}
               onClearMotionClip={() => setPendingMotionClip(null)}
               onSubmit={(payload, delivery) => void handleCreatePin(payload, delivery)}

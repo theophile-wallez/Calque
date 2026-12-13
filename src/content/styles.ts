@@ -1319,6 +1319,23 @@ export const PINPR_STYLES = /* css */ `
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(255, 255, 255, 0.95);
 }
 
+.pinpr-pin-marker--draggable {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+}
+
+.pinpr-pin-marker--dragging {
+  cursor: grabbing;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.62), 0 0 0 2.5px rgba(255, 255, 255, 0.98);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pinpr-pin-marker--draggable:hover {
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), 0 0 0 2.5px rgba(255, 255, 255, 0.98);
+  }
+}
+
 .pinpr-pin-pulse--draft {
   animation-duration: 1.8s;
 }
