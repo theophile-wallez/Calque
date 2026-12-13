@@ -5,13 +5,13 @@ import {
   CheckCircle2,
   GitPullRequest,
   Info,
-  LogIn,
   MessageSquare,
   RefreshCw,
   Settings,
   Wrench,
   X,
 } from 'lucide-react';
+import { GitHubIcon } from '../../shared/BrandIcons';
 import {
   buildLinearPrefillUrl,
   buildPinDeepLink,
@@ -4579,7 +4579,11 @@ const AppInner: React.FC<AppProps> = ({
             >
               <div className="pinpr-section-row">
                 <span className="pinpr-config-title" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <GitPullRequest size={14} style={{ color: 'var(--pinpr-accent)' }} />
+                  {!pr || !pr.isDemo ? (
+                    <GitHubIcon size={14} style={{ color: 'var(--pinpr-accent)' }} />
+                  ) : (
+                    <GitPullRequest size={14} style={{ color: 'var(--pinpr-accent)' }} />
+                  )}
                   {pr
                     ? pr.isDemo
                       ? `Demo PR #${pr.prNumber}`
@@ -4654,7 +4658,7 @@ const AppInner: React.FC<AppProps> = ({
                             void sendRuntimeMessage({ type: 'OPEN_OPTIONS' });
                           }}
                         >
-                          <LogIn size={11} />
+                          <GitHubIcon size={12} />
                           {settings.hasGithubToken || settings.githubUser
                             ? 'Re-authenticate'
                             : 'Connect GitHub'}

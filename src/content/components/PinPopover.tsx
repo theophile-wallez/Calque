@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
-  ArrowRight,
   ArrowUpRight,
   Bug,
   Check,
@@ -31,6 +30,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { GitHubIcon, LinearIcon } from '../../shared/BrandIcons';
 import { buildIdeUrl } from '../../shared/protocol';
 import {
   DRAW_COLORS,
@@ -1517,8 +1517,9 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
               className="pinpr-gh-link"
               title="Open comment in GitHub PR"
             >
+              <GitHubIcon size={11} />
               Open in PR
-              <ExternalLink size={11} />
+              <ExternalLink size={10} />
             </a>
           )}
           <button
@@ -1574,6 +1575,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
               className="pinpr-linear-badge"
               title={`Open Linear issue ${pin.linearIssue.identifier}`}
             >
+              <LinearIcon size={10} />
               {pin.linearIssue.identifier}
               <ArrowUpRight size={10} />
             </a>
@@ -1589,7 +1591,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
               {props.movingToLinear ? (
                 <Loader2 size={10} className="pinpr-spin" />
               ) : (
-                <ArrowRight size={10} />
+                <LinearIcon size={10.5} />
               )}
               Linear
             </button>

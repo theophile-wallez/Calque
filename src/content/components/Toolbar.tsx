@@ -30,6 +30,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { GitHubIcon } from '../../shared/BrandIcons';
 import {
   DRAW_COLORS,
   type DrawShapeKind,
@@ -1388,7 +1389,11 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
           aria-label={prTooltipLabel}
         >
           <span className={statusDotClass} />
-          <GitPullRequest size={13} style={{ color: 'var(--pinpr-text-muted)' }} />
+          {!pr || !pr.isDemo ? (
+            <GitHubIcon size={12.5} style={{ color: 'var(--pinpr-text-muted)' }} />
+          ) : (
+            <GitPullRequest size={13} style={{ color: 'var(--pinpr-text-muted)' }} />
+          )}
           <span>{prLabel}</span>
           {renderTooltip('pr', prTooltipLabel)}
         </button>

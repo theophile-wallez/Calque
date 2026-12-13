@@ -17,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { GitHubIcon, LinearIcon } from '../../shared/BrandIcons';
 import type { PinThread, PrRef, SyncState } from '../../shared/types';
 import { normalizeRoute } from '../../shared/url-matcher';
 import type { ResolvedAnchor } from '../anchor';
@@ -317,6 +318,7 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
                 title={`Open Linear issue ${pin.linearIssue.identifier}`}
                 onClick={(e) => e.stopPropagation()}
               >
+                <LinearIcon size={10} />
                 {pin.linearIssue.identifier}
                 <ExternalLink size={9} />
               </a>
@@ -469,7 +471,11 @@ export const InboxDrawer: React.FC<InboxDrawerProps> = React.memo(({
             <div className="pinpr-drawer-top">
               <div className="pinpr-drawer-pr" title={`${prTitle} — ${formatSyncTime(lastSyncedAt)}`}>
                 <span className={`pinpr-status-dot pinpr-status-dot--${syncStatus}`} />
-                <GitPullRequest size={14} style={{ color: 'var(--pinpr-text-muted)', flexShrink: 0 }} />
+                {pr && !pr.isDemo ? (
+                  <GitHubIcon size={13} style={{ color: 'var(--pinpr-text-muted)' }} />
+                ) : (
+                  <GitPullRequest size={14} style={{ color: 'var(--pinpr-text-muted)', flexShrink: 0 }} />
+                )}
                 <span className="pinpr-drawer-pr-text">{prTitle}</span>
               </div>
 

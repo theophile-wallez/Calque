@@ -7,7 +7,6 @@ import {
   GitPullRequest,
   Layers,
   Link2,
-  LogIn,
   RefreshCw,
   Settings,
   Unlink,
@@ -15,6 +14,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { GitHubIcon } from '../shared/BrandIcons';
 import type {
   DiscoveredPrCandidate,
   ExtensionSettings,
@@ -540,7 +540,7 @@ export function Popup(): React.ReactElement {
               ) : authExpired ? (
                 <AlertCircle size={13} />
               ) : (
-                <LogIn size={13} />
+                <GitHubIcon size={13.5} />
               )}
               <span>
                 {signingIn
@@ -616,7 +616,7 @@ export function Popup(): React.ReactElement {
                   className={`pr-badge ${matchedPr.isDemo ? 'demo' : ''}`}
                   title={formatPrRef(matchedPr)}
                 >
-                  <GitPullRequest size={12} />
+                  {matchedPr.isDemo ? <GitPullRequest size={12} /> : <GitHubIcon size={12} />}
                   <span>{formatPrRef(matchedPr)}</span>
                 </span>
               ) : (

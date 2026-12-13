@@ -11,11 +11,8 @@ import {
   FlaskConical,
   HelpCircle,
   Info,
-  KeyRound,
   Keyboard,
-  Layers,
   Link2,
-  LogIn,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -27,6 +24,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { getAiOriginPattern } from '../background/ai-client';
+import { GitHubIcon, LinearIcon } from '../shared/BrandIcons';
 import { saveSettings as saveSettingsDirect } from '../shared/storage';
 import type {
   AiProvider,
@@ -65,9 +63,9 @@ const NAV_SECTIONS: ReadonlyArray<{
   label: string;
   Icon: React.ComponentType<{ size?: number; strokeWidth?: number }>;
 }> = [
-  { id: 'github', label: 'GitHub', Icon: KeyRound },
+  { id: 'github', label: 'GitHub', Icon: GitHubIcon },
   { id: 'preview-urls', label: 'Preview URLs', Icon: Link2 },
-  { id: 'linear', label: 'Linear', Icon: Layers },
+  { id: 'linear', label: 'Linear', Icon: LinearIcon },
   { id: 'ai', label: 'AI', Icon: Sparkles },
   { id: 'behavior', label: 'Behavior', Icon: Sliders },
   { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard },
@@ -1159,7 +1157,10 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
             <section id="section-github" className="settings-section">
               <div className="settings-section-head">
                 <div className="settings-section-heading">
-                  <h2 className="settings-section-title">GitHub</h2>
+                  <h2 className="settings-section-title">
+                    <GitHubIcon size={15} />
+                    <span>GitHub</span>
+                  </h2>
                   <p className="settings-section-desc">
                     Authenticate directly with the GitHub API from your browser. Credentials never
                     leave <span className="inline-code">chrome.storage.local</span>.
@@ -1278,6 +1279,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                           />
                         )}
                         <span className="segmented-label">
+                          <GitHubIcon size={12.5} />
                           <span>GitHub OAuth</span>
                           <span className="rec-badge">Recommended</span>
                         </span>
@@ -1355,7 +1357,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                                 </>
                               ) : (
                                 <>
-                                  <LogIn size={13} />
+                                  <GitHubIcon size={14} />
                                   <span>
                                     {settings.githubUser ? 'Re-authenticate' : 'Sign in with GitHub'}
                                   </span>
@@ -1376,7 +1378,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                                 </>
                               ) : (
                                 <>
-                                  <LogIn size={13} />
+                                  <GitHubIcon size={14} />
                                   <span>
                                     {settings.githubUser ? 'Re-authenticate' : 'Sign in with GitHub'}
                                   </span>
@@ -1448,6 +1450,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                                     rel="noreferrer"
                                     className="btn btn-primary btn-sm"
                                   >
+                                    <GitHubIcon size={12.5} />
                                     <span>Open GitHub</span>
                                     <ExternalLink size={12} />
                                   </a>
@@ -1645,6 +1648,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                               target="_blank"
                               rel="noreferrer"
                             >
+                              <GitHubIcon size={12.5} />
                               <span>Generate Fine-grained PAT on GitHub</span>
                               <ExternalLink size={12} />
                             </a>
@@ -2025,7 +2029,10 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
             <section id="section-linear" className="settings-section">
               <div className="settings-section-head">
                 <div className="settings-section-heading">
-                  <h2 className="settings-section-title">Linear</h2>
+                  <h2 className="settings-section-title">
+                    <LinearIcon size={15} />
+                    <span>Linear</span>
+                  </h2>
                   <p className="settings-section-desc">
                     Turn any out-of-scope pin into a Linear issue — zero-config via pre-filled URL,
                     or 1-click in the background with a Personal API key.

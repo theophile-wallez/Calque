@@ -16,6 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { GitHubIcon } from '../../shared/BrandIcons';
 import { matchesImpactedRoute } from '../../shared/diff-analyzer';
 import type {
   ImpactAttributeType,
@@ -658,8 +659,9 @@ export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
                     rel="noopener noreferrer"
                     className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm pinpr-impact-diff-link"
                   >
+                    <GitHubIcon size={11} />
                     <span>View diff</span>
-                    <ExternalLink size={11} />
+                    <ExternalLink size={10} />
                   </a>
                 )}
               </div>
@@ -1134,7 +1136,7 @@ export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
                                           title={`Open ${file.filename} on GitHub`}
                                           aria-label={`View ${file.filename} on GitHub`}
                                         >
-                                          <ExternalLink size={11} />
+                                          <GitHubIcon size={11.5} />
                                         </a>
                                       )}
                                     </div>
