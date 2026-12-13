@@ -298,12 +298,66 @@ export interface TetherGeometry {
   endY: number;
 }
 
+function rayRoundedRectBoundary(
+  dx: number,
+  dy: number,
+  halfW: number,
+  halfH: number,
+  radius: number
+): { hx: number; hy: number; nx: number; ny: number } {
+  const r = Math.max(0.001, Math.min(radius, halfW, halfH));
+  const iw = halfW - r;
+  const ih = halfH - r;
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  const sx = dx < 0 ? -1 : 1;
+  const sy = dy < 0 ? -1 : 1;
+
+  if (ax === 0 && ay === 0) {
+    return { hx: 0, hy: -halfH, nx: 0, ny: -1 };
+  }
+
+  // Right/left straight segment
+  if (ax > 0) {
+    const t = halfW / ax;
+    const y = t * ay;
+    if (y <= ih) {
+      return { hx: sx * halfW, hy: sy * y, nx: sx, ny: 0 };
+    }
+  }
+
+  // Top/bottom straight segment
+  if (ay > 0) {
+    const t = halfH / ay;
+    const x = t * ax;
+    if (x <= iw) {
+      return { hx: sx * x, hy: sy * halfH, nx: 0, ny: sy };
+    }
+  }
+
+  // Exact intersection with the rounded corner quarter-circle centered at (iw, ih)
+  const a = ax * ax + ay * ay;
+  const b = -2 * (ax * iw + ay * ih);
+  const c = iw * iw + ih * ih - r * r;
+  const disc = Math.max(0, b * b - 4 * a * c);
+  const t = (-b + Math.sqrt(disc)) / (2 * a);
+  const hx = t * ax;
+  const hy = t * ay;
+  const nLen = Math.hypot(hx - iw, hy - ih) || 1;
+  return {
+    hx: sx * hx,
+    hy: sy * hy,
+    nx: sx * ((hx - iw) / nLen),
+    ny: sy * ((hy - ih) / nLen),
+  };
+}
+
 /**
- * Computes a C1-continuous cubic Bezier tether from the 32×32 teardrop pin
- * marker (whose tip sits at `pinPos`) to the exact closest point on the
- * rounded-rectangle border (`border-radius: 14px`) of the comment popover.
- * Glides smoothly around all four corners with zero edge-switch teleporting.
- * Returns `null` when the pin marker lies inside or touches the card.
+ * Computes a C1-continuous S-curve cubic Bezier tether from the 32×32 teardrop
+ * pin marker (whose tip sits at `pinPos`) to the popover's `14px` rounded
+ * border. Intersects the ray from card center to pin center with the rounded
+ * rectangle so the anchor glides continuously around all four corners while
+ * maintaining a graceful S-curve Bezier everywhere.
  */
 export function computePinTetherGeometry(
   pinPos: { x: number; y: number },
@@ -314,31 +368,32 @@ export function computePinTetherGeometry(
   const pinCenterY = pinPos.y - 16;
   const pinRadius = 17;
 
+  const halfW = card.width / 2;
+  const halfH = card.height / 2;
+  const cardCenterX = card.left + halfW;
+  const cardCenterY = card.top + halfH;
+
   // Match `.pinpr-popover { border-radius: 14px }`
-  const cornerRadius = Math.min(14, card.width / 2, card.height / 2);
+  const cornerRadius = Math.min(14, halfW, halfH);
   const innerLeft = card.left + cornerRadius;
   const innerRight = card.left + card.width - cornerRadius;
   const innerTop = card.top + cornerRadius;
   const innerBottom = card.top + card.height - cornerRadius;
 
-  // Closest point on the inset core rectangle -> exact closest point & outward normal on the rounded rect
+  // Hide tether when the pin badge lies inside or right against the rounded popover card
   const coreX = Math.max(innerLeft, Math.min(innerRight, pinCenterX));
   const coreY = Math.max(innerTop, Math.min(innerBottom, pinCenterY));
-  const vx = pinCenterX - coreX;
-  const vy = pinCenterY - coreY;
-  const coreDist = Math.hypot(vx, vy);
-
-  // Hide tether when the pin badge lies inside or right against the popover card
-  if (coreDist <= cornerRadius + 4) {
+  if (Math.hypot(pinCenterX - coreX, pinCenterY - coreY) <= cornerRadius + 4) {
     return null;
   }
 
-  // Smooth outward unit normal (rotates continuously around every 14px corner arc)
-  const nx = vx / coreDist;
-  const ny = vy / coreDist;
+  const dx = pinCenterX - cardCenterX;
+  const dy = pinCenterY - cardCenterY;
 
-  const endX = coreX + nx * cornerRadius;
-  const endY = coreY + ny * cornerRadius;
+  // Exact anchor on the 14px rounded border
+  const borderHit = rayRoundedRectBoundary(dx, dy, halfW, halfH, cornerRadius);
+  const endX = cardCenterX + borderHit.hx;
+  const endY = cardCenterY + borderHit.hy;
 
   const chordX = endX - pinCenterX;
   const chordY = endY - pinCenterY;
@@ -347,20 +402,30 @@ export function computePinTetherGeometry(
     return null;
   }
 
+  // Smoothly rotating outward tangent normal (wider 56px blend radius makes corner S-curve transitions silky)
+  const tangentRadius = Math.min(56, halfW * 0.45, halfH * 0.45);
+  const tangentHit = rayRoundedRectBoundary(dx, dy, halfW, halfH, tangentRadius);
+  const tnx = tangentHit.nx;
+  const tny = tangentHit.ny;
+
   const ux = chordX / dist;
   const uy = chordY / dist;
-  const startX = pinCenterX + ux * pinRadius;
-  const startY = pinCenterY + uy * pinRadius;
+  const startDirX = ux * 0.55 - tnx * 0.45;
+  const startDirY = uy * 0.55 - tny * 0.45;
+  const startDirLen = Math.hypot(startDirX, startDirY) || 1;
+  const sdx = startDirX / startDirLen;
+  const sdy = startDirY / startDirLen;
+
+  const startX = pinCenterX + sdx * pinRadius;
+  const startY = pinCenterY + sdy * pinRadius;
 
   const span = Math.hypot(endX - startX, endY - startY);
-  const handleLen = Math.min(span * 0.4, 96);
+  const handleLen = Math.min(span * 0.46, 128);
 
-  // Start handle leaves the circular pin marker radially along the chord;
-  // end handle arrives perpendicular to the popover's rounded border along `(nx, ny)`.
-  const cp1x = startX + ux * handleLen * 0.8;
-  const cp1y = startY + uy * handleLen * 0.8;
-  const cp2x = endX + nx * handleLen;
-  const cp2y = endY + ny * handleLen;
+  const cp1x = startX - tnx * handleLen;
+  const cp1y = startY - tny * handleLen;
+  const cp2x = endX + tnx * handleLen;
+  const cp2y = endY + tny * handleLen;
 
   const path = `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`;
   return { path, startX, startY, endX, endY };

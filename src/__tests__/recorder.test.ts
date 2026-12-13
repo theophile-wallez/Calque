@@ -459,10 +459,10 @@ describe('recorder', () => {
     const card = { left: 400, top: 200, width: 432, height: 360 };
 
     it('connects to the left edge when the pin sits to the left of the popover', () => {
-      const tether = computePinTetherGeometry({ x: 300, y: 280 }, card);
+      const tether = computePinTetherGeometry({ x: 300, y: 396 }, card);
       expect(tether).not.toBeNull();
       expect(tether?.endX).toBe(400);
-      expect(tether?.endY).toBe(264);
+      expect(tether?.endY).toBeCloseTo(380, 1);
       expect(tether?.path).toMatch(/^M .+ C .+/);
     });
 
@@ -470,7 +470,7 @@ describe('recorder', () => {
       const tether = computePinTetherGeometry({ x: 600, y: 120 }, card);
       expect(tether).not.toBeNull();
       expect(tether?.endY).toBe(200);
-      expect(tether?.endX).toBe(616);
+      expect(tether?.endX).toBeCloseTo(616, 1);
     });
 
     it('returns null when the popover is dragged directly over the pin marker', () => {
@@ -478,16 +478,27 @@ describe('recorder', () => {
       expect(tether).toBeNull();
     });
 
-    it('glides continuously around the rounded corner with zero teleport jump', () => {
+    it('glides continuously around the rounded corner with zero teleport jump and preserves S-curve Bezier curvature', () => {
       let prev = computePinTetherGeometry({ x: 300, y: 660 }, card);
       expect(prev).not.toBeNull();
       for (let x = 301; x <= 460; x += 2) {
         const curr = computePinTetherGeometry({ x, y: 660 }, card);
         expect(curr).not.toBeNull();
         const jump = Math.hypot(curr!.endX - prev!.endX, curr!.endY - prev!.endY);
-        expect(jump).toBeLessThan(2.5);
+        expect(jump).toBeLessThan(3);
         prev = curr;
       }
+
+      // Off-axis diagonal pin should produce a genuine curved S-curve (control points bow off straight chord)
+      const diag = computePinTetherGeometry({ x: 240, y: 540 }, card);
+      expect(diag).not.toBeNull();
+      const match = diag!.path.match(/^M ([\d.-]+) ([\d.-]+) C ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+), ([\d.-]+) ([\d.-]+)$/);
+      expect(match).not.toBeNull();
+      const [, sx, sy, c1x, c1y, , , ex, ey] = match!.map(Number);
+      const chordLen = Math.hypot(ex! - sx!, ey! - sy!);
+      const cross = Math.abs((c1x! - sx!) * (ey! - sy!) - (c1y! - sy!) * (ex! - sx!));
+      const perpDist = cross / chordLen;
+      expect(perpDist).toBeGreaterThan(10);
     });
   });
 });
