@@ -925,6 +925,22 @@ export const PINPR_STYLES = /* css */ `
   gap: 5px;
 }
 
+.pinpr-tool-btn-inner--expandable {
+  gap: 0;
+}
+
+.calque-tool-badge-expand {
+  display: inline-flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.calque-tool-badge-expand > .pinpr-tool-badge {
+  margin-left: 5px;
+}
+
 .pinpr-tool-active-bg {
   position: absolute;
   inset: 0;

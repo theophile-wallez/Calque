@@ -140,7 +140,8 @@ const TOOLTIP_OPEN_DELAY_MS = 360;
 const TOOLTIP_COOLDOWN_MS = 250;
 const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 const ACTIVE_PILL_TRANSITION = { type: 'spring' as const, duration: 0.3, bounce: 0.12 };
-const INDEPENDENT_PILL_TRANSITION = { duration: 0.16, ease: EASE_OUT };
+const INDEPENDENT_PILL_TRANSITION = { duration: 0.2, ease: EASE_OUT };
+const BADGE_EXPAND_TRANSITION = { type: 'spring' as const, duration: 0.24, bounce: 0 };
 const TAP_TRANSITION = { duration: 0.12, ease: EASE_OUT };
 const ROLLING_SPRING = { type: 'spring' as const, duration: 0.28, bounce: 0 };
 const LETTER_ROLL_Y = 10;
@@ -507,6 +508,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
     return (
       <motion.span
         layoutId="pinpr-toolbar-active"
+        layoutDependency={activeModeTool}
         className={`pinpr-tool-active-bg pinpr-tool-active-bg--${variant}`}
         style={{ borderRadius: 10 }}
         transition={ACTIVE_PILL_TRANSITION}
@@ -519,15 +521,15 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
     active: boolean,
     variant: 'accent' | 'sky' | 'amber'
   ) => (
-    <AnimatePresence>
+    <AnimatePresence initial={false}>
       {active && (
         <motion.span
           key={keyName}
           className={`pinpr-tool-active-bg pinpr-tool-active-bg--${variant}`}
           style={{ borderRadius: 10 }}
-          initial={{ opacity: 0, scale: 0.9 }}
+          initial={{ opacity: 0, scale: 0.92 }}
           animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.9 }}
+          exit={{ opacity: 0, scale: 0.92 }}
           transition={INDEPENDENT_PILL_TRANSITION}
         />
       )}
@@ -1021,13 +1023,35 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
           aria-pressed={isSlowMo}
         >
           {renderIndependentPill('pill-slowmo', isSlowMo, 'amber')}
-          <span className="pinpr-tool-btn-inner">
+          <span className="pinpr-tool-btn-inner pinpr-tool-btn-inner--expandable">
             <Gauge size={15} />
-            {isSlowMo && (
-              <span className="pinpr-tool-badge pinpr-tool-badge--amber">
-                {timeScale}×
-              </span>
-            )}
+            <AnimatePresence initial={false}>
+              {isSlowMo && (
+                <motion.span
+                  key="slowmo-badge-slot"
+                  className="calque-tool-badge-expand"
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: 'auto', opacity: 1 }}
+                  exit={{
+                    width: 0,
+                    opacity: 0,
+                    transition: { duration: 0.18, ease: EASE_OUT },
+                  }}
+                  transition={BADGE_EXPAND_TRANSITION}
+                >
+                  <motion.span
+                    className="pinpr-tool-badge pinpr-tool-badge--amber"
+                    style={{ transformOrigin: 'left center' }}
+                    initial={{ scale: 0.85 }}
+                    animate={{ scale: 1 }}
+                    exit={{ scale: 0.85, transition: { duration: 0.14, ease: EASE_OUT } }}
+                    transition={BADGE_EXPAND_TRANSITION}
+                  >
+                    {timeScale}×
+                  </motion.span>
+                </motion.span>
+              )}
+            </AnimatePresence>
           </span>
           {renderTooltip(
             'slowmo',
@@ -1109,13 +1133,35 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
           aria-pressed={mode === 'impact'}
         >
           {renderModeActivePill('impact', 'emerald')}
-          <span className="pinpr-tool-btn-inner">
+          <span className="pinpr-tool-btn-inner pinpr-tool-btn-inner--expandable">
             <GitCompareArrows size={15} />
-            {mode === 'impact' && impactCount > 0 && (
-              <span className="pinpr-tool-badge pinpr-tool-badge--emerald">
-                {impactCount}
-              </span>
-            )}
+            <AnimatePresence initial={false}>
+              {mode === 'impact' && impactCount > 0 && (
+                <motion.span
+                  key="impact-badge-slot"
+                  className="calque-tool-badge-expand"
+                  initial={{ width: 0, opacity: 0 }}
+                  animate={{ width: 'auto', opacity: 1 }}
+                  exit={{
+                    width: 0,
+                    opacity: 0,
+                    transition: { duration: 0.18, ease: EASE_OUT },
+                  }}
+                  transition={BADGE_EXPAND_TRANSITION}
+                >
+                  <motion.span
+                    className="pinpr-tool-badge pinpr-tool-badge--emerald"
+                    style={{ transformOrigin: 'left center' }}
+                    initial={{ scale: 0.85 }}
+                    animate={{ scale: 1 }}
+                    exit={{ scale: 0.85, transition: { duration: 0.14, ease: EASE_OUT } }}
+                    transition={BADGE_EXPAND_TRANSITION}
+                  >
+                    {impactCount}
+                  </motion.span>
+                </motion.span>
+              )}
+            </AnimatePresence>
           </span>
           {renderTooltip('impact', 'PR Impact Lens', 'D')}
         </motion.button>
