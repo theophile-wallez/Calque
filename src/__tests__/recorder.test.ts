@@ -8,6 +8,14 @@ import {
   replayActionSteps,
   type ReplayProgress,
 } from '../content/recorder';
+import {
+  SMART_LEAD_IN_MS,
+  SMART_MAX_HOLD_AFTER_MS,
+  SMART_MIN_HOLD_AFTER_MS,
+  computeSmartSlowMoZones,
+  hasActiveFinitePageAnimations,
+  resolveSmartEffectiveRate,
+} from '../content/smart-slowmo';
 import type { ActionStep } from '../shared/types';
 
 function mockVisibleRect(
@@ -263,6 +271,186 @@ describe('recorder', () => {
 
       expect(actionRecorder.getRecentSteps(10)).toHaveLength(0);
       actionRecorder.stop();
+    });
+  });
+
+  describe('smart-slowmo', () => {
+    const sampleActions: ActionStep[] = [
+      { t: 1000, type: 'click', label: 'Click "Workspaces"' },
+      { t: 2600, type: 'click', label: 'Click "Members"' },
+    ];
+
+    it('computes and merges smart slow-mo timeline zones around actions and nearby mutation bursts', () => {
+      const zones = computeSmartSlowMoZones(
+        sampleActions,
+        [
+          { t: 1100, count: 14 },
+          { t: 1450, count: 8 },
+          { t: 2650, count: 12 },
+        ],
+        3400
+      );
+
+      expect(zones).toEqual([
+        { start: 1000 - SMART_LEAD_IN_MS, end: 1450 + 220 },
+        { start: 2600 - SMART_LEAD_IN_MS, end: 2600 + 420 },
+      ]);
+
+      // Close actions merge into one continuous zone
+      const merged = computeSmartSlowMoZones(
+        [
+          { t: 500, type: 'click', label: 'A' },
+          { t: 900, type: 'click', label: 'B' },
+        ],
+        [],
+        2000
+      );
+      expect(merged).toHaveLength(1);
+      expect(merged[0]).toEqual({ start: 500 - SMART_LEAD_IN_MS, end: 900 + 420 });
+    });
+
+    it('cruises at 1x between events, slows before actions, waits for animations/mutations to settle, and enforces max hold cap', () => {
+      // Dead air before first event -> 1x cruise
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 400,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: null,
+          hasLiveAnimations: false,
+          msSinceLastLiveMutation: Infinity,
+        })
+      ).toEqual({ rate: 1, reason: 'cruise' });
+
+      // Lead-in before first event -> 0.25x
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 1000 - SMART_LEAD_IN_MS + 20,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: null,
+          hasLiveAnimations: false,
+          msSinceLastLiveMutation: Infinity,
+        })
+      ).toEqual({ rate: 0.25, reason: 'lead-in' });
+
+      // Immediately after click (within min hold) -> 0.25x
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 1000 + SMART_MIN_HOLD_AFTER_MS - 50,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: 1000,
+          hasLiveAnimations: false,
+          msSinceLastLiveMutation: Infinity,
+        })
+      ).toEqual({ rate: 0.25, reason: 'action-hold' });
+
+      // Past min hold while page animation is still running -> stays 0.25x
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 1000 + SMART_MIN_HOLD_AFTER_MS + 200,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: 1000,
+          hasLiveAnimations: true,
+          msSinceLastLiveMutation: Infinity,
+        })
+      ).toEqual({ rate: 0.25, reason: 'animating' });
+
+      // Past min hold while JS/Motion style mutations are still active -> stays 0.25x
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 1000 + SMART_MIN_HOLD_AFTER_MS + 200,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: 1000,
+          hasLiveAnimations: false,
+          msSinceLastLiveMutation: 80,
+        })
+      ).toEqual({ rate: 0.25, reason: 'mutating' });
+
+      // Everything settled between events -> returns to 1x cruise
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 1000 + SMART_MIN_HOLD_AFTER_MS + 250,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: 1000,
+          hasLiveAnimations: false,
+          msSinceLastLiveMutation: 500,
+        })
+      ).toEqual({ rate: 1, reason: 'cruise' });
+
+      // Hard max hold cap releases even if live animations keep reporting true
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.25,
+          smartEnabled: true,
+          currentTime: 1000 + SMART_MAX_HOLD_AFTER_MS + 10,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: 1000,
+          hasLiveAnimations: true,
+          msSinceLastLiveMutation: 10,
+        })
+      ).toEqual({ rate: 1, reason: 'cruise' });
+
+      // Smart disabled -> constant slow-mo everywhere
+      expect(
+        resolveSmartEffectiveRate({
+          selectedSpeed: 0.5,
+          smartEnabled: false,
+          currentTime: 400,
+          actions: sampleActions,
+          mutationBursts: [],
+          lastFiredActionClipTime: null,
+          hasLiveAnimations: false,
+          msSinceLastLiveMutation: Infinity,
+        })
+      ).toEqual({ rate: 0.5, reason: 'constant' });
+    });
+
+    it('detects finite running host animations and ignores infinite spinners', () => {
+      const origGetAnimations = document.getAnimations;
+      const finiteAnim = {
+        playState: 'running',
+        effect: {
+          getComputedTiming: () => ({ iterations: 1, duration: 250, activeDuration: 250 }),
+        },
+      } as unknown as Animation;
+      const infiniteSpinner = {
+        playState: 'running',
+        effect: {
+          getComputedTiming: () => ({
+            iterations: Infinity,
+            duration: 1000,
+            activeDuration: Infinity,
+          }),
+        },
+      } as unknown as Animation;
+
+      try {
+        document.getAnimations = vi.fn(() => [infiniteSpinner]);
+        expect(hasActiveFinitePageAnimations()).toBe(false);
+
+        document.getAnimations = vi.fn(() => [infiniteSpinner, finiteAnim]);
+        expect(hasActiveFinitePageAnimations()).toBe(true);
+      } finally {
+        document.getAnimations = origGetAnimations;
+      }
     });
   });
 });

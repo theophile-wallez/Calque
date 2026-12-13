@@ -2019,10 +2019,43 @@ export const PINPR_STYLES = /* css */ `
   color: #F59E0B;
 }
 
-.pinpr-motion-live-toggle {
+.pinpr-motion-viewport-speed-pill {
+  position: fixed;
+  top: 16px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(15, 16, 20, 0.9);
+  border: 1px solid rgba(250, 82, 15, 0.5);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+  color: #fdba74;
+  font-family: var(--pinpr-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pinpr-motion-viewport-speed-pill svg {
+  color: #FA520F;
+  flex-shrink: 0;
+}
+
+.pinpr-motion-stage-controls {
   position: absolute;
   bottom: 6px;
   right: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.pinpr-motion-live-toggle {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -2034,14 +2067,21 @@ export const PINPR_STYLES = /* css */ `
   font-family: var(--pinpr-font-mono);
   font-size: 9.5px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   pointer-events: auto;
-  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
 .pinpr-motion-live-toggle:hover {
   border-color: rgba(255, 255, 255, 0.28);
   color: var(--pinpr-text);
+}
+
+.pinpr-motion-live-toggle--ready {
+  border-color: rgba(250, 82, 15, 0.26);
+  background: rgba(250, 82, 15, 0.09);
+  color: rgba(253, 186, 116, 0.78);
 }
 
 .pinpr-motion-live-toggle--on {
@@ -2054,6 +2094,13 @@ export const PINPR_STYLES = /* css */ `
   border-color: rgba(250, 82, 15, 0.72);
   background: rgba(250, 82, 15, 0.26);
   color: #ffedd5;
+}
+
+.pinpr-motion-live-toggle--active-slow {
+  border-color: #FA520F;
+  background: rgba(250, 82, 15, 0.3);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(250, 82, 15, 0.22);
 }
 
 .pinpr-motion-stage-label {

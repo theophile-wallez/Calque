@@ -4208,6 +4208,7 @@ const AppInner: React.FC<AppProps> = ({
               recentSteps={draftPin.recentSteps}
               attachedMotionClip={pendingMotionClip}
               author={currentAuthor}
+              pageTimeScale={timeScale}
               ideScheme={settings.ideScheme}
               reviewMode={settings.reviewMode ?? 'batch'}
               pendingCount={pendingPins.length}
@@ -4230,6 +4231,7 @@ const AppInner: React.FC<AppProps> = ({
                 activePinResolved && activePinResolved.status !== 'detached' && activePinResolved.element
               )}
               isReplaying={isReplaying}
+              pageTimeScale={timeScale}
               ideScheme={settings.ideScheme}
               movingToLinear={movingLinearPinId === activePin.id}
               pendingCount={pendingPins.length}

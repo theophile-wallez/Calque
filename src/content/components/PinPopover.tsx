@@ -45,6 +45,7 @@ import {
   type PinThread,
   type ReviewSubmissionMode,
 } from '../../shared/types';
+import type { SlowMoRate } from '../main-world';
 import { MotionPlayer } from './MotionPlayer';
 
 export interface CreatePinPayload {
@@ -65,6 +66,7 @@ export interface PinPopoverCreateProps {
   ideScheme?: IdeScheme;
   reviewMode?: ReviewSubmissionMode;
   pendingCount?: number;
+  pageTimeScale?: SlowMoRate;
   onUpdateDraftDrawing?: (drawing: AnchorDrawing) => void;
   onRecordMotion: () => void;
   onClearMotionClip?: () => void;
@@ -82,6 +84,7 @@ export interface PinPopoverViewProps {
   movingToLinear?: boolean;
   pendingCount?: number;
   submittingPending?: boolean;
+  pageTimeScale?: SlowMoRate;
   onClose: () => void;
   onReply: (body: string) => void;
   onSetStatus: (status: PinStatus) => void;
@@ -675,7 +678,11 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                   Remove
                 </button>
               </div>
-              <MotionPlayer clip={localMotionClip} compact />
+              <MotionPlayer
+                clip={localMotionClip}
+                compact
+                pageTimeScale={props.pageTimeScale}
+              />
             </div>
           ) : (
             <div className="pinpr-section-row">
@@ -1104,7 +1111,9 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
         )}
 
         {/* Embedded Motion Player */}
-        {pin.motionClip && <MotionPlayer clip={pin.motionClip} />}
+        {pin.motionClip && (
+          <MotionPlayer clip={pin.motionClip} pageTimeScale={props.pageTimeScale} />
+        )}
 
         {/* Replies */}
         <AnimatePresence initial={false}>

@@ -3,11 +3,13 @@ import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   Activity,
+  Gauge,
   MousePointerClick,
   Pause,
   Play,
   SkipBack,
   SkipForward,
+  Sparkles,
   Zap,
 } from 'lucide-react';
 import type {
@@ -16,11 +18,21 @@ import type {
   MotionClip,
   MotionPointerSample,
 } from '../../shared/types';
+import { PINPR_HOST_ID, isInsidePinPrUi } from '../anchor';
+import { PINPR_SET_TIME_SCALE_EVENT, type SlowMoRate } from '../main-world';
 import { executeActionStepNow } from '../recorder';
+import {
+  computeSmartSlowMoZones,
+  hasActiveFinitePageAnimations,
+  resolveSmartEffectiveRate,
+  type SmartSlowMoZone,
+} from '../smart-slowmo';
 
 export interface MotionPlayerProps {
   clip: MotionClip;
   compact?: boolean;
+  /** Current global toolbar slow-mo rate, restored when playback pauses/stops/unmounts. */
+  pageTimeScale?: SlowMoRate;
 }
 
 const SPEEDS = [0.25, 0.5, 1] as const;
@@ -72,6 +84,7 @@ interface FrameBarsLayerProps {
   totalMs: number;
   mutationBursts: Array<{ t: number; count: number }>;
   actions: ActionStep[];
+  smartZones: SmartSlowMoZone[];
   chartW: number;
   chartH: number;
   maxMs: number;
@@ -79,8 +92,25 @@ interface FrameBarsLayerProps {
 }
 
 const FrameBarsLayer: React.FC<FrameBarsLayerProps> = React.memo(
-  ({ items, totalMs, mutationBursts, actions, chartW, chartH, maxMs, ref60Y }) => (
+  ({ items, totalMs, mutationBursts, actions, smartZones, chartW, chartH, maxMs, ref60Y }) => (
     <>
+      {/* Smart Slow-Mo shaded windows around actions */}
+      {smartZones.map((z, idx) => {
+        const x = clamp((z.start / totalMs) * chartW, 0, chartW);
+        const endX = clamp((z.end / totalMs) * chartW, x, chartW);
+        const w = Math.max(2, endX - x);
+        return (
+          <rect
+            key={`smart-zone-${idx}`}
+            x={x}
+            y={0}
+            width={w}
+            height={chartH}
+            fill="rgba(250, 82, 15, 0.13)"
+          />
+        );
+      })}
+
       {/* Mutation burst markers along top */}
       {mutationBursts.map((b, idx) => {
         const x = clamp((b.t / totalMs) * chartW, 1, chartW - 1);
@@ -209,11 +239,17 @@ function interpolateBox(
   return last;
 }
 
-export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = false }) => {
+export const MotionPlayer: React.FC<MotionPlayerProps> = ({
+  clip,
+  compact = false,
+  pageTimeScale = 1,
+}) => {
   const durationMs = Math.max(clip.durationMs, 1);
   const [playing, setPlaying] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [liveActionsEnabled, setLiveActionsEnabled] = useState(true);
+  const [smartSlowMo, setSmartSlowMo] = useState(true);
+  const [effectiveReplayRate, setEffectiveReplayRate] = useState<SlowMoRate>(1);
   const [speedIdx, setSpeedIdx] = useState<number>(2); // 1x default
   const [currentTime, setCurrentTime] = useState(0);
   const [activeActionFeedback, setActiveActionFeedback] = useState<{
@@ -224,6 +260,11 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
   } | null>(null);
   const currentTimeRef = useRef(0);
   const firedActionIndicesRef = useRef<Set<number>>(new Set());
+  const lastFiredActionTimeRef = useRef<number | null>(null);
+  const lastLiveMutationAtRef = useRef<number>(-Infinity);
+  const pageTimeScaleRef = useRef<SlowMoRate>(pageTimeScale);
+  pageTimeScaleRef.current = pageTimeScale;
+  const appliedPageRateRef = useRef<SlowMoRate | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
@@ -262,6 +303,28 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
   }, []);
 
   const speed: PlaybackSpeed = SPEEDS[speedIdx] ?? 1;
+
+  const setReplayPageRate = useCallback((rate: SlowMoRate) => {
+    if (appliedPageRateRef.current === rate) return;
+    appliedPageRateRef.current = rate;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(PINPR_SET_TIME_SCALE_EVENT, { detail: { rate } })
+      );
+    }
+  }, []);
+
+  const restoreBaselinePageRate = useCallback(() => {
+    if (appliedPageRateRef.current === null) return;
+    const baseline = pageTimeScaleRef.current;
+    const prev = appliedPageRateRef.current;
+    appliedPageRateRef.current = null;
+    if (prev !== baseline && typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent(PINPR_SET_TIME_SCALE_EVENT, { detail: { rate: baseline } })
+      );
+    }
+  }, []);
 
   // Compute cumulative end-time of each frame for frame-accurate stepping & bar layout
   const frameTimeline = useMemo(() => {
@@ -312,8 +375,12 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
     currentTimeRef.current = 0;
     setCurrentTime(0);
     firedActionIndicesRef.current = new Set();
+    lastFiredActionTimeRef.current = null;
+    lastLiveMutationAtRef.current = -Infinity;
     setActiveActionFeedback(null);
-  }, [clip]);
+    setEffectiveReplayRate(1);
+    restoreBaselinePageRate();
+  }, [clip, restoreBaselinePageRate]);
 
   const handleTogglePlay = useCallback(() => {
     if (playing) {
@@ -324,20 +391,58 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
       currentTimeRef.current = 0;
       setCurrentTime(0);
       firedActionIndicesRef.current = new Set();
+      lastFiredActionTimeRef.current = null;
+      lastLiveMutationAtRef.current = -Infinity;
       setActiveActionFeedback(null);
     } else if (currentTimeRef.current <= 0) {
       firedActionIndicesRef.current = new Set();
+      lastFiredActionTimeRef.current = null;
+      lastLiveMutationAtRef.current = -Infinity;
       setActiveActionFeedback(null);
     }
     setPlaying(true);
   }, [playing, frameTimeline.totalMs]);
 
   // Playback loop (uses unscaled raw rAF & perf.now so Slow-Mo never slows MotionPlayer).
-  // Dispatches recorded DOM actions outside React state updaters so StrictMode never double-fires clicks.
+  // Dispatches recorded DOM actions outside React state updaters so StrictMode never double-fires clicks,
+  // and syncs live page animation time dilation (with Smart Slow-Mo around events + settling detection).
   useEffect(() => {
-    if (!playing) return;
+    if (!playing) {
+      restoreBaselinePageRate();
+      setEffectiveReplayRate(1);
+      return;
+    }
+
     let rafId = 0;
     let lastTs = getRawPerfNow();
+    let lastReportedRate: SlowMoRate = 1;
+    let observer: MutationObserver | null = null;
+
+    if (willReplayLiveActions && typeof MutationObserver !== 'undefined' && document.body) {
+      observer = new MutationObserver((mutations) => {
+        const host = document.getElementById(PINPR_HOST_ID);
+        const hostInsideBody = Boolean(host && host.parentNode !== document.documentElement);
+        if (!hostInsideBody) {
+          if (mutations.length > 0) {
+            lastLiveMutationAtRef.current = getRawPerfNow();
+          }
+          return;
+        }
+        for (let i = 0; i < mutations.length; i++) {
+          const rec = mutations[i];
+          if (rec && !isInsidePinPrUi(rec.target)) {
+            lastLiveMutationAtRef.current = getRawPerfNow();
+            return;
+          }
+        }
+      });
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['style', 'class', 'data-state', 'aria-selected', 'aria-expanded', 'open', 'hidden'],
+      });
+    }
 
     const findClickCoordsForAction = (actionT: number): { x: number; y: number } | undefined => {
       let best: MotionPointerSample | null = null;
@@ -357,7 +462,29 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
 
     const tick = () => {
       const now = getRawPerfNow();
-      const dt = Math.max(0, now - lastTs) * speed;
+
+      const resolved = resolveSmartEffectiveRate({
+        selectedSpeed: speed,
+        smartEnabled: smartSlowMo,
+        currentTime: currentTimeRef.current,
+        actions: clipActions,
+        mutationBursts: clip.mutationBursts,
+        lastFiredActionClipTime: lastFiredActionTimeRef.current,
+        hasLiveAnimations: willReplayLiveActions ? hasActiveFinitePageAnimations() : false,
+        msSinceLastLiveMutation: willReplayLiveActions
+          ? now - lastLiveMutationAtRef.current
+          : Infinity,
+      });
+
+      if (willReplayLiveActions) {
+        setReplayPageRate(resolved.rate);
+      }
+      if (resolved.rate !== lastReportedRate) {
+        lastReportedRate = resolved.rate;
+        setEffectiveReplayRate(resolved.rate);
+      }
+
+      const dt = Math.max(0, now - lastTs) * resolved.rate;
       lastTs = now;
 
       const nextRaw = currentTimeRef.current + dt;
@@ -370,7 +497,18 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
           const action = clipActions[i];
           if (!action || action.t > dispatchUpTo) continue;
 
+          // Ensure page animations are already dilated BEFORE dispatching the DOM action
+          if (speed < 1) {
+            setReplayPageRate(speed);
+            if (lastReportedRate !== speed) {
+              lastReportedRate = speed;
+              setEffectiveReplayRate(speed);
+            }
+          }
+
           firedActionIndicesRef.current.add(i);
+          lastFiredActionTimeRef.current = action.t;
+          lastLiveMutationAtRef.current = now;
           const fallbackCoords =
             action.type === 'click' ? findClickCoordsForAction(action.t) : undefined;
           const result = executeActionStepNow(action, fallbackCoords);
@@ -393,6 +531,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
         currentTimeRef.current = 0;
         setCurrentTime(0);
         firedActionIndicesRef.current = new Set();
+        lastFiredActionTimeRef.current = null;
         setActiveActionFeedback(null);
       } else {
         currentTimeRef.current = nextRaw;
@@ -403,8 +542,27 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
     };
 
     rafId = requestRawRaf(tick);
-    return () => cancelRawRaf(rafId);
-  }, [playing, speed, frameTimeline.totalMs, willReplayLiveActions, clipActions, clip.pointer]);
+    return () => {
+      cancelRawRaf(rafId);
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      restoreBaselinePageRate();
+      setEffectiveReplayRate(1);
+    };
+  }, [
+    playing,
+    speed,
+    smartSlowMo,
+    frameTimeline.totalMs,
+    willReplayLiveActions,
+    clipActions,
+    clip.pointer,
+    clip.mutationBursts,
+    setReplayPageRate,
+    restoreBaselinePageRate,
+  ]);
 
   const seekFromClientX = useCallback(
     (clientX: number) => {
@@ -416,6 +574,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
       const nextTime = ratio * frameTimeline.totalMs;
       currentTimeRef.current = nextTime;
       syncFiredActionsToTime(nextTime);
+      lastFiredActionTimeRef.current = null;
       setActiveActionFeedback(null);
       setCurrentTime(nextTime);
     },
@@ -432,6 +591,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
       const nextTime = (target.start + target.end) / 2;
       currentTimeRef.current = nextTime;
       syncFiredActionsToTime(nextTime);
+      lastFiredActionTimeRef.current = null;
       setActiveActionFeedback(null);
       setCurrentTime(nextTime);
     }
@@ -518,6 +678,14 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
     hasVisualTelemetry &&
     Boolean(portalTarget) &&
     (playing || isScrubbing || (currentTime > 0 && currentTime < frameTimeline.totalMs));
+  const smartZones = useMemo(
+    () =>
+      smartSlowMo && speed < 1 && hasRecordedActions
+        ? computeSmartSlowMoZones(clipActions, clip.mutationBursts, frameTimeline.totalMs)
+        : [],
+    [smartSlowMo, speed, hasRecordedActions, clipActions, clip.mutationBursts, frameTimeline.totalMs]
+  );
+
   const visibleActionFeedback =
     activeActionFeedback &&
     currentTime >= activeActionFeedback.t &&
@@ -668,6 +836,12 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
               >
                 <MousePointerClick size={12} />
                 <span>{visibleActionFeedback.label}</span>
+              </div>
+            )}
+            {playing && willReplayLiveActions && effectiveReplayRate < 1 && (
+              <div className="pinpr-motion-viewport-speed-pill">
+                <Gauge size={12} />
+                <span>{effectiveReplayRate}× Slow-Mo</span>
               </div>
             )}
           </div>,
@@ -844,26 +1018,52 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
         )}
 
         {hasRecordedActions && (
-          <button
-            type="button"
-            className={`pinpr-motion-live-toggle ${
-              liveActionsEnabled ? 'pinpr-motion-live-toggle--on' : ''
-            }`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setLiveActionsEnabled((v) => !v);
-            }}
-            title={
-              liveActionsEnabled
-                ? 'Replaying real DOM actions on the page — click for cursor-only preview'
-                : 'Cursor-only preview — click to replay real DOM actions on the page'
-            }
-          >
-            <MousePointerClick size={10} />
-            <span>
-              {liveActionsEnabled ? `Live (${clipActions.length})` : 'Cursor only'}
-            </span>
-          </button>
+          <div className="pinpr-motion-stage-controls">
+            <button
+              type="button"
+              className={`pinpr-motion-live-toggle ${
+                smartSlowMo && speed < 1
+                  ? 'pinpr-motion-live-toggle--on'
+                  : smartSlowMo
+                    ? 'pinpr-motion-live-toggle--ready'
+                    : ''
+              } ${playing && smartSlowMo && effectiveReplayRate < 1 ? 'pinpr-motion-live-toggle--active-slow' : ''}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSmartSlowMo((v) => !v);
+              }}
+              title={
+                smartSlowMo
+                  ? speed < 1
+                    ? `Smart Slow-Mo active — cruises at 1× between events, slows to ${speed}× before each action until animations settle`
+                    : 'Smart Slow-Mo enabled — pick 0.25× or 0.5× to slow down only around events'
+                  : 'Constant speed — click to enable Smart Slow-Mo around events'
+              }
+            >
+              <Sparkles size={10} />
+              <span>Smart</span>
+            </button>
+            <button
+              type="button"
+              className={`pinpr-motion-live-toggle ${
+                liveActionsEnabled ? 'pinpr-motion-live-toggle--on' : ''
+              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setLiveActionsEnabled((v) => !v);
+              }}
+              title={
+                liveActionsEnabled
+                  ? 'Replaying real DOM actions & page animations — click for cursor-only preview'
+                  : 'Cursor-only preview — click to replay real DOM actions & page animations'
+              }
+            >
+              <MousePointerClick size={10} />
+              <span>
+                {liveActionsEnabled ? `Live (${clipActions.length})` : 'Cursor only'}
+              </span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -924,6 +1124,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
             totalMs={frameTimeline.totalMs}
             mutationBursts={clip.mutationBursts}
             actions={clipActions}
+            smartZones={smartZones}
             chartW={chartW}
             chartH={chartH}
             maxMs={maxMs}
