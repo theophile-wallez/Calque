@@ -23,11 +23,13 @@ Multiple agent threads may work on Calque in parallel, so always follow this exa
 2. **Commit directly on `main`:**
    Stage only your changed files (never `dist/` or `artifacts/` — both are gitignored) and commit with a clear message.
 
-3. **Build release & package** (version is commit-counted from `git` via `scripts/version.ts`, so build *after* committing):
+3. **Build release, package, and restore dev `dist/`** (version is commit-counted from `git` via `scripts/version.ts`, so build *after* committing):
    ```sh
-   pnpm build:release   # updates dist/ for chrome://extensions reload
-   pnpm package         # writes artifacts/calque-chrome-v<ver>.zip
+   pnpm build:release   # clean production build (no dev-reload code)
+   pnpm package         # writes artifacts/calque-chrome-v<ver>.zip & verifies release invariants
+   pnpm build:dev       # restores dev hot-reload in local unpacked dist/ for automatic Chrome reload
    ```
+   **Important:** Always finish with `pnpm build:dev` so the user's locally loaded unpacked `dist/` keeps `__PINPR_DEV__ = true` and auto-reloads on tab/window focus without manual reloads in `chrome://extensions`.
 
 4. **Push fast-forward to `origin/main`:**
    - Use `~/.local/bin/agent-push` when present (fallback: `git push origin main`).
@@ -37,10 +39,10 @@ Multiple agent threads may work on Calque in parallel, so always follow this exa
      git fetch origin main
      git rebase origin/main
      pnpm typecheck && pnpm test
-     pnpm build:release && pnpm package
+     pnpm build:release && pnpm package && pnpm build:dev
      ~/.local/bin/agent-push --dry-run main
      ~/.local/bin/agent-push main
      ```
-   - **If you are running in a git worktree on a non-`main` branch:** rebase your branch onto `origin/main` and re-run `pnpm typecheck && pnpm test`. If the primary checkout on `main` has a clean working tree (`git -C <main-root> status --porcelain` is empty), fast-forward it (`git -C <main-root> merge --ff-only <branch>`), run `pnpm build:release && pnpm package` there so `dist/` stays up to date, and push `main` with `agent-push main`. If the primary checkout has uncommitted edits from another thread, do not touch its working tree — tell the user your commit SHA so they can merge it when ready.
+   - **If you are running in a git worktree on a non-`main` branch:** rebase your branch onto `origin/main` and re-run `pnpm typecheck && pnpm test`. If the primary checkout on `main` has a clean working tree (`git -C <main-root> status --porcelain` is empty), fast-forward it (`git -C <main-root> merge --ff-only <branch>`), run `pnpm build:release && pnpm package && pnpm build:dev` there so `dist/` stays up to date with hot reload enabled, and push `main` with `agent-push main`. If the primary checkout has uncommitted edits from another thread, do not touch its working tree — tell the user your commit SHA so they can merge it when ready.
 
-5. **Report the shipped release** concisely with the version (`v0.2.x`), commit link, test count, and a one-line reminder to reload `dist/` in `chrome://extensions`.
+5. **Report the shipped release** concisely with the version (`v0.2.x`), commit link, and test count (hot reload picks up `dist/` automatically when focusing Chrome).

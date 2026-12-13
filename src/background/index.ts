@@ -30,7 +30,11 @@ import { createLinearIssueFromPin, listLinearTeams } from './linear-client';
 import { SyncEngine } from './sync-engine';
 import { runChromeWebOAuthFlow } from './web-oauth';
 
-if (__PINPR_DEV__) startDevReload();
+if (__PINPR_DEV__) {
+  startDevReload({
+    extraFiles: ['popup.js', 'popup.html', 'options.js', 'options.html'],
+  });
+}
 
 // Restrict chrome.storage.local (which stores GitHub & Linear credentials) to trusted extension contexts only.
 if (typeof chrome !== 'undefined' && chrome.storage?.local?.setAccessLevel) {
