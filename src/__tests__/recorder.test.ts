@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PINPR_HOST_ID } from '../content/anchor';
+import { MotionRecorder } from '../content/motion';
 import {
   ActionRecorder,
+  executeActionStepNow,
   isSensitiveElement,
   replayActionSteps,
   type ReplayProgress,
@@ -193,6 +195,74 @@ describe('recorder', () => {
       expect(result.ok).toBe(false);
       expect(result.failedStepIndex).toBe(0);
       expect(result.error).toMatch(/aborted/i);
+    });
+  });
+
+  describe('MotionRecorder actions & executeActionStepNow', () => {
+    it('captures timestamped DOM actions during motion recording and replays them live without polluting ActionRecorder', () => {
+      let activeTab = 'members';
+      const workspacesTab = document.createElement('button');
+      workspacesTab.setAttribute('role', 'tab');
+      workspacesTab.setAttribute('data-testid', 'tab-workspaces');
+      workspacesTab.textContent = 'Workspaces';
+      mockVisibleRect(workspacesTab, { left: 140, top: 120, width: 96, height: 32 });
+      workspacesTab.addEventListener('mousedown', () => {
+        activeTab = 'workspaces';
+      });
+
+      const membersTab = document.createElement('button');
+      membersTab.setAttribute('role', 'tab');
+      membersTab.setAttribute('data-testid', 'tab-members');
+      membersTab.textContent = 'Members';
+      mockVisibleRect(membersTab, { left: 40, top: 120, width: 88, height: 32 });
+      membersTab.addEventListener('mousedown', () => {
+        activeTab = 'members';
+      });
+
+      const searchInput = document.createElement('input');
+      searchInput.setAttribute('aria-label', 'Filter members');
+      mockVisibleRect(searchInput, { left: 40, top: 170, width: 200, height: 32 });
+
+      document.body.append(membersTab, workspacesTab, searchInput);
+
+      const motionRecorder = new MotionRecorder();
+      motionRecorder.start();
+
+      workspacesTab.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 180, clientY: 136 }));
+      membersTab.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 136 }));
+      searchInput.value = 'audrey';
+      searchInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+      const clip = motionRecorder.stop();
+
+      expect(clip.actions).toBeDefined();
+      expect(clip.actions?.map((a) => a.label)).toEqual([
+        'Click "Workspaces"',
+        'Click "Members"',
+        'Type "audrey" in "Filter members"',
+      ]);
+      expect(clip.trackedLabel).toContain('tab-workspaces');
+
+      // Reset DOM state & start ActionRecorder to ensure synthetic live replay doesn't record itself
+      activeTab = 'members';
+      searchInput.value = '';
+      const actionRecorder = new ActionRecorder();
+      actionRecorder.start();
+
+      const firstRes = executeActionStepNow(clip.actions![0]!);
+      expect(firstRes.ok).toBe(true);
+      expect(activeTab).toBe('workspaces');
+
+      const secondRes = executeActionStepNow(clip.actions![1]!);
+      expect(secondRes.ok).toBe(true);
+      expect(activeTab).toBe('members');
+
+      const thirdRes = executeActionStepNow(clip.actions![2]!);
+      expect(thirdRes.ok).toBe(true);
+      expect(searchInput.value).toBe('audrey');
+
+      expect(actionRecorder.getRecentSteps(10)).toHaveLength(0);
+      actionRecorder.stop();
     });
   });
 });

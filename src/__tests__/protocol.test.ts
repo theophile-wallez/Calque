@@ -168,6 +168,30 @@ describe('protocol', () => {
     );
   });
 
+  it('round-trips MotionClip.actions through serializePinComment and parsePinComment', async () => {
+    const clipWithActions: MotionClip = {
+      ...sampleMotionClip,
+      actions: [
+        {
+          t: 420,
+          type: 'click',
+          label: 'Click "Workspaces"',
+          target: {
+            role: 'tab',
+            ariaLabel: 'Workspaces',
+            cssSelector: '[role="tab"]',
+            tagName: 'button',
+          },
+        },
+      ],
+    };
+    const original = makeSamplePin({ motionClip: clipWithActions });
+    const markdown = await serializePinComment(original);
+    expect(markdown).toContain('1 action');
+    const parsed = await parsePinComment(markdown);
+    expect(parsed?.motionClip?.actions).toEqual(clipWithActions.actions);
+  });
+
   it('ignores normal non-PinPR GitHub comments and malformed payloads', async () => {
     expect(await parsePinComment('LGTM! Ship it.')).toBeNull();
     expect(await parsePinComment('')).toBeNull();

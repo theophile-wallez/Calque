@@ -218,6 +218,8 @@ export interface MotionClip {
   /** Optional tracked element bounding box trajectory. */
   trackedLabel?: string;
   trackedBoxes?: MotionBoxSample[];
+  /** Timestamped DOM actions (clicks, keys, inputs, navigations) captured during the clip for live replay. */
+  actions?: ActionStep[];
 }
 
 export interface PinReply {

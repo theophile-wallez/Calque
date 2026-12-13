@@ -1984,6 +1984,78 @@ export const PINPR_STYLES = /* css */ `
   pointer-events: none;
 }
 
+.pinpr-motion-viewport-action-pill {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(15, 16, 20, 0.92);
+  border: 1px solid rgba(250, 82, 15, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  color: #ffffff;
+  font-family: var(--pinpr-font);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pinpr-motion-viewport-action-pill svg {
+  color: #FA520F;
+  flex-shrink: 0;
+}
+
+.pinpr-motion-viewport-action-pill--miss {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
+.pinpr-motion-viewport-action-pill--miss svg {
+  color: #F59E0B;
+}
+
+.pinpr-motion-live-toggle {
+  position: absolute;
+  bottom: 6px;
+  right: 7px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 11, 15, 0.82);
+  color: var(--pinpr-text-subtle);
+  font-family: var(--pinpr-font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.pinpr-motion-live-toggle:hover {
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--pinpr-text);
+}
+
+.pinpr-motion-live-toggle--on {
+  border-color: rgba(250, 82, 15, 0.45);
+  background: rgba(250, 82, 15, 0.18);
+  color: #fdba74;
+}
+
+.pinpr-motion-live-toggle--on:hover {
+  border-color: rgba(250, 82, 15, 0.72);
+  background: rgba(250, 82, 15, 0.26);
+  color: #ffedd5;
+}
+
 .pinpr-motion-stage-label {
   position: absolute;
   top: 6px;

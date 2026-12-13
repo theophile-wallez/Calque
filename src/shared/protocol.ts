@@ -212,7 +212,11 @@ function formatStepLine(step: ActionStep, index: number): string {
 function formatMotionSummary(clip: MotionClip): string {
   const durationSec = (clip.durationMs / 1000).toFixed(2);
   const droppedLabel = clip.droppedFrames === 1 ? '1 dropped frame' : `${clip.droppedFrames} dropped frames`;
-  return `> **Motion profile:** ${clip.avgFps} avg FPS · ${clip.minFps} min FPS · ${droppedLabel} · max frame ${clip.maxFrameMs}ms · ${durationSec}s`;
+  const actionsSuffix =
+    clip.actions && clip.actions.length > 0
+      ? ` · ${clip.actions.length} ${clip.actions.length === 1 ? 'action' : 'actions'}`
+      : '';
+  return `> **Motion profile:** ${clip.avgFps} avg FPS · ${clip.minFps} min FPS · ${droppedLabel} · max frame ${clip.maxFrameMs}ms · ${durationSec}s${actionsSuffix}`;
 }
 
 interface VisibleMarkdownOptions {
@@ -995,6 +999,20 @@ function sanitizeMotionClip(value: unknown): MotionClip | undefined {
       }
     }
     clip.trackedBoxes = trackedBoxes;
+  }
+
+  if (Array.isArray(value['actions'])) {
+    const actions: ActionStep[] = [];
+    for (const item of value['actions']) {
+      if (actions.length >= 60) break;
+      const sanitized = sanitizeActionStep(item);
+      if (sanitized) {
+        actions.push(sanitized);
+      }
+    }
+    if (actions.length > 0) {
+      clip.actions = actions;
+    }
   }
 
   return clip;

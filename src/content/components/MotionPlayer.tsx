@@ -3,13 +3,20 @@ import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import {
   Activity,
+  MousePointerClick,
   Pause,
   Play,
   SkipBack,
   SkipForward,
   Zap,
 } from 'lucide-react';
-import type { MotionBoxSample, MotionClip, MotionPointerSample } from '../../shared/types';
+import type {
+  ActionStep,
+  MotionBoxSample,
+  MotionClip,
+  MotionPointerSample,
+} from '../../shared/types';
+import { executeActionStepNow } from '../recorder';
 
 export interface MotionPlayerProps {
   clip: MotionClip;
@@ -64,6 +71,7 @@ interface FrameBarsLayerProps {
   items: FrameBarItem[];
   totalMs: number;
   mutationBursts: Array<{ t: number; count: number }>;
+  actions: ActionStep[];
   chartW: number;
   chartH: number;
   maxMs: number;
@@ -71,7 +79,7 @@ interface FrameBarsLayerProps {
 }
 
 const FrameBarsLayer: React.FC<FrameBarsLayerProps> = React.memo(
-  ({ items, totalMs, mutationBursts, chartW, chartH, maxMs, ref60Y }) => (
+  ({ items, totalMs, mutationBursts, actions, chartW, chartH, maxMs, ref60Y }) => (
     <>
       {/* Mutation burst markers along top */}
       {mutationBursts.map((b, idx) => {
@@ -86,6 +94,20 @@ const FrameBarsLayer: React.FC<FrameBarsLayerProps> = React.memo(
             stroke="#F59E0B"
             strokeWidth="1.5"
             opacity="0.85"
+          />
+        );
+      })}
+
+      {/* Recorded DOM action markers along top */}
+      {actions.map((a, idx) => {
+        const x = clamp((a.t / totalMs) * chartW, 3, chartW - 3);
+        return (
+          <polygon
+            key={`act-${a.t}-${idx}`}
+            points={`${x},1 ${x + 3},4.5 ${x},8 ${x - 3},4.5`}
+            fill="#FA520F"
+            stroke="#ffffff"
+            strokeWidth="0.6"
           />
         );
       })}
@@ -191,8 +213,17 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
   const durationMs = Math.max(clip.durationMs, 1);
   const [playing, setPlaying] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [liveActionsEnabled, setLiveActionsEnabled] = useState(true);
   const [speedIdx, setSpeedIdx] = useState<number>(2); // 1x default
   const [currentTime, setCurrentTime] = useState(0);
+  const [activeActionFeedback, setActiveActionFeedback] = useState<{
+    label: string;
+    t: number;
+    ok: boolean;
+    rect?: { x: number; y: number; width: number; height: number };
+  } | null>(null);
+  const currentTimeRef = useRef(0);
+  const firedActionIndicesRef = useRef<Set<number>>(new Set());
   const rootRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
@@ -201,6 +232,11 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
     w: typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : Math.max(1, clip.viewport.width),
     h: typeof window !== 'undefined' ? Math.max(1, window.innerHeight) : Math.max(1, clip.viewport.height),
   }));
+  const liveViewportRef = useRef(liveViewport);
+  liveViewportRef.current = liveViewport;
+  const clipActions = useMemo(() => clip.actions ?? [], [clip.actions]);
+  const hasRecordedActions = clipActions.length > 0;
+  const willReplayLiveActions = hasRecordedActions && liveActionsEnabled;
   const uniqueId = useId();
   const safeId = uniqueId.replace(/:/g, '');
   const speedLayoutId = `pinpr-motion-speed-${safeId}`;
@@ -256,35 +292,119 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
 
   const activeFrameDelta = frameTimeline.items[activeFrameIndex]?.delta ?? 0;
 
+  const syncFiredActionsToTime = useCallback(
+    (t: number) => {
+      const nextSet = new Set<number>();
+      for (let i = 0; i < clipActions.length; i++) {
+        const action = clipActions[i];
+        if (action && action.t <= t) {
+          nextSet.add(i);
+        }
+      }
+      firedActionIndicesRef.current = nextSet;
+    },
+    [clipActions]
+  );
+
   // Reset when clip changes
   useEffect(() => {
     setPlaying(false);
+    currentTimeRef.current = 0;
     setCurrentTime(0);
+    firedActionIndicesRef.current = new Set();
+    setActiveActionFeedback(null);
   }, [clip]);
 
-  // Playback loop (uses unscaled raw rAF & perf.now so Slow-Mo never slows MotionPlayer)
+  const handleTogglePlay = useCallback(() => {
+    if (playing) {
+      setPlaying(false);
+      return;
+    }
+    if (currentTimeRef.current >= frameTimeline.totalMs - 2) {
+      currentTimeRef.current = 0;
+      setCurrentTime(0);
+      firedActionIndicesRef.current = new Set();
+      setActiveActionFeedback(null);
+    } else if (currentTimeRef.current <= 0) {
+      firedActionIndicesRef.current = new Set();
+      setActiveActionFeedback(null);
+    }
+    setPlaying(true);
+  }, [playing, frameTimeline.totalMs]);
+
+  // Playback loop (uses unscaled raw rAF & perf.now so Slow-Mo never slows MotionPlayer).
+  // Dispatches recorded DOM actions outside React state updaters so StrictMode never double-fires clicks.
   useEffect(() => {
     if (!playing) return;
     let rafId = 0;
     let lastTs = getRawPerfNow();
 
+    const findClickCoordsForAction = (actionT: number): { x: number; y: number } | undefined => {
+      let best: MotionPointerSample | null = null;
+      let bestDist = 90;
+      for (const sample of clip.pointer) {
+        if (!sample.click) continue;
+        const dist = Math.abs(sample.t - actionT);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          best = sample;
+        }
+      }
+      if (!best) return undefined;
+      const vp = liveViewportRef.current;
+      return { x: best.x * vp.w, y: best.y * vp.h };
+    };
+
     const tick = () => {
       const now = getRawPerfNow();
       const dt = Math.max(0, now - lastTs) * speed;
       lastTs = now;
-      setCurrentTime((prev) => {
-        const next = prev + dt;
-        if (next >= frameTimeline.totalMs) {
-          return 0; // loop smoothly
+
+      const nextRaw = currentTimeRef.current + dt;
+      const reachedEnd = nextRaw >= frameTimeline.totalMs;
+      const dispatchUpTo = reachedEnd ? frameTimeline.totalMs : nextRaw;
+
+      if (willReplayLiveActions) {
+        for (let i = 0; i < clipActions.length; i++) {
+          if (firedActionIndicesRef.current.has(i)) continue;
+          const action = clipActions[i];
+          if (!action || action.t > dispatchUpTo) continue;
+
+          firedActionIndicesRef.current.add(i);
+          const fallbackCoords =
+            action.type === 'click' ? findClickCoordsForAction(action.t) : undefined;
+          const result = executeActionStepNow(action, fallbackCoords);
+          setActiveActionFeedback({
+            label: action.label,
+            t: action.t,
+            ok: result.ok,
+            rect: result.rect,
+          });
         }
-        return next;
-      });
+      }
+
+      if (reachedEnd) {
+        if (willReplayLiveActions) {
+          currentTimeRef.current = frameTimeline.totalMs;
+          setCurrentTime(frameTimeline.totalMs);
+          setPlaying(false);
+          return;
+        }
+        currentTimeRef.current = 0;
+        setCurrentTime(0);
+        firedActionIndicesRef.current = new Set();
+        setActiveActionFeedback(null);
+      } else {
+        currentTimeRef.current = nextRaw;
+        setCurrentTime(nextRaw);
+      }
+
       rafId = requestRawRaf(tick);
     };
 
     rafId = requestRawRaf(tick);
     return () => cancelRawRaf(rafId);
-  }, [playing, speed, frameTimeline.totalMs]);
+  }, [playing, speed, frameTimeline.totalMs, willReplayLiveActions, clipActions, clip.pointer]);
 
   const seekFromClientX = useCallback(
     (clientX: number) => {
@@ -293,9 +413,13 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
       const rect = el.getBoundingClientRect();
       if (rect.width <= 0) return;
       const ratio = clamp((clientX - rect.left) / rect.width, 0, 1);
-      setCurrentTime(ratio * frameTimeline.totalMs);
+      const nextTime = ratio * frameTimeline.totalMs;
+      currentTimeRef.current = nextTime;
+      syncFiredActionsToTime(nextTime);
+      setActiveActionFeedback(null);
+      setCurrentTime(nextTime);
     },
-    [frameTimeline.totalMs]
+    [frameTimeline.totalMs, syncFiredActionsToTime]
   );
 
   const stepFrame = (dir: -1 | 1) => {
@@ -305,7 +429,11 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
     const nextIdx = clamp(activeFrameIndex + dir, 0, items.length - 1);
     const target = items[nextIdx];
     if (target) {
-      setCurrentTime((target.start + target.end) / 2);
+      const nextTime = (target.start + target.end) / 2;
+      currentTimeRef.current = nextTime;
+      syncFiredActionsToTime(nextTime);
+      setActiveActionFeedback(null);
+      setCurrentTime(nextTime);
     }
   };
 
@@ -384,9 +512,18 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
       .join(' ');
   }, [clip.pointer, currentTime, currentPointer, liveViewport.w, liveViewport.h]);
 
-  const hasVisualTelemetry = clip.pointer.length > 0 || (clip.trackedBoxes?.length ?? 0) > 0;
+  const hasVisualTelemetry =
+    clip.pointer.length > 0 || (clip.trackedBoxes?.length ?? 0) > 0 || hasRecordedActions;
   const showViewportReplay =
-    hasVisualTelemetry && Boolean(portalTarget) && (playing || isScrubbing || currentTime > 0);
+    hasVisualTelemetry &&
+    Boolean(portalTarget) &&
+    (playing || isScrubbing || (currentTime > 0 && currentTime < frameTimeline.totalMs));
+  const visibleActionFeedback =
+    activeActionFeedback &&
+    currentTime >= activeActionFeedback.t &&
+    currentTime - activeActionFeedback.t <= 650
+      ? activeActionFeedback
+      : null;
 
   // Chart calculations
   const chartW = 340;
@@ -495,6 +632,20 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
                 </g>
               )}
 
+              {visibleActionFeedback?.rect && (
+                <rect
+                  x={visibleActionFeedback.rect.x - 3}
+                  y={visibleActionFeedback.rect.y - 3}
+                  width={Math.max(12, visibleActionFeedback.rect.width + 6)}
+                  height={Math.max(12, visibleActionFeedback.rect.height + 6)}
+                  rx="7"
+                  fill="rgba(250, 82, 15, 0.14)"
+                  stroke="#FA520F"
+                  strokeWidth="2.4"
+                  opacity={clamp(1 - (currentTime - visibleActionFeedback.t) / 650, 0.15, 1)}
+                />
+              )}
+
               {activeBurst && (
                 <rect
                   x="2"
@@ -509,6 +660,16 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
                 />
               )}
             </svg>
+            {visibleActionFeedback && (
+              <div
+                className={`pinpr-motion-viewport-action-pill ${
+                  visibleActionFeedback.ok ? '' : 'pinpr-motion-viewport-action-pill--miss'
+                }`}
+              >
+                <MousePointerClick size={12} />
+                <span>{visibleActionFeedback.label}</span>
+              </div>
+            )}
           </div>,
           portalTarget
         )}
@@ -681,6 +842,29 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
             {activeBurst.count} DOM mut
           </span>
         )}
+
+        {hasRecordedActions && (
+          <button
+            type="button"
+            className={`pinpr-motion-live-toggle ${
+              liveActionsEnabled ? 'pinpr-motion-live-toggle--on' : ''
+            }`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setLiveActionsEnabled((v) => !v);
+            }}
+            title={
+              liveActionsEnabled
+                ? 'Replaying real DOM actions on the page — click for cursor-only preview'
+                : 'Cursor-only preview — click to replay real DOM actions on the page'
+            }
+          >
+            <MousePointerClick size={10} />
+            <span>
+              {liveActionsEnabled ? `Live (${clipActions.length})` : 'Cursor only'}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Interactive Frame-Time Bar Chart */}
@@ -739,6 +923,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
             items={frameTimeline.items}
             totalMs={frameTimeline.totalMs}
             mutationBursts={clip.mutationBursts}
+            actions={clipActions}
             chartW={chartW}
             chartH={chartH}
             maxMs={maxMs}
@@ -801,7 +986,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
             className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm pinpr-motion-btn"
             style={{ minWidth: 66 }}
             whileTap={{ scale: 0.96 }}
-            onClick={() => setPlaying((p) => !p)}
+            onClick={handleTogglePlay}
             title={playing ? 'Pause' : 'Play'}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>

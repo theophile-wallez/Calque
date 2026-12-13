@@ -1,4 +1,5 @@
 import type {
+  ActionStep,
   MotionBoxSample,
   MotionClip,
   MotionPointerSample,
@@ -6,14 +7,28 @@ import type {
 import {
   PINPR_HOST_ID,
   getAccessibleLabel,
+  getCurrentRoute,
   getNormalizedTextSnippet,
   isInsidePinPrUi,
 } from './anchor';
+import {
+  RECORDED_KEYS,
+  buildStepTarget,
+  describeElement,
+  isEditableElement,
+  isReplayingSyntheticAction,
+  isSensitiveElement,
+  resolveInteractiveTarget,
+  subscribeToRouteChanges,
+  truncateLabel,
+} from './recorder';
 
 const MAX_FRAMES = 600;
+const MAX_CLIP_ACTIONS = 40;
 const JANK_THRESHOLD_MS = 25;
 const SAMPLE_INTERVAL_MS = 33;
 const MUTATION_BUCKET_MS = 100;
+const CLIP_INPUT_DEBOUNCE_MS = 250;
 
 function getRawNow(): number {
   if (typeof window !== 'undefined') {
@@ -74,10 +89,19 @@ function isMeaningfulTrackedElement(el: EventTarget | null): el is HTMLElement {
   return true;
 }
 
+interface PendingClipInput {
+  element: HTMLElement;
+  value: string;
+  sensitive: boolean;
+  rawTs: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 /**
  * Captures frame-by-frame animation timing (rAF deltas), DOM mutation bursts,
- * normalized pointer trajectory, and an optional tracked element's bounding
- * box / opacity timeline for MotionPlayer review.
+ * normalized pointer trajectory, timestamped user DOM actions (clicks, keys,
+ * inputs, navigations), and an optional tracked element's bounding box /
+ * opacity timeline for MotionPlayer live replay.
  */
 export class MotionRecorder {
   private recording = false;
@@ -91,18 +115,25 @@ export class MotionRecorder {
   private mutationBuckets = new Map<number, number>();
   private pointerSamples: MotionPointerSample[] = [];
   private trackedBoxes: MotionBoxSample[] = [];
+  private actions: ActionStep[] = [];
+  private lastRoute = '';
+  private pendingInput: PendingClipInput | null = null;
+  private unsubscribeRoute: (() => void) | null = null;
   private trackedEl: HTMLElement | null = null;
   private trackedLabel: string | undefined = undefined;
   private lockedExplicitly = false;
+  private lockedByClick = false;
   private onAutoStop: ((clip: MotionClip) => void) | null = null;
 
   private observer: MutationObserver | null = null;
   private readonly onPointerMove: (event: PointerEvent) => void;
   private readonly onClick: (event: MouseEvent) => void;
+  private readonly onKeyDown: (event: KeyboardEvent) => void;
+  private readonly onInput: (event: Event) => void;
 
   constructor() {
     this.onPointerMove = (event: PointerEvent) => {
-      if (!this.recording) return;
+      if (!this.recording || isReplayingSyntheticAction()) return;
       if (event.target instanceof Node && isInsidePinPrUi(event.target)) return;
 
       const now = getRawNow();
@@ -117,19 +148,109 @@ export class MotionRecorder {
     };
 
     this.onClick = (event: MouseEvent) => {
-      if (!this.recording) return;
+      if (!this.recording || isReplayingSyntheticAction()) return;
       if (event.target instanceof Node && isInsidePinPrUi(event.target)) return;
 
       const now = getRawNow();
+      this.flushPendingInput();
 
-      if (!this.lockedExplicitly && isMeaningfulTrackedElement(event.target)) {
-        if (!this.trackedEl) {
-          this.lockTrackedElement(event.target);
+      const interactiveEl = resolveInteractiveTarget(event.target);
+      if (interactiveEl) {
+        if (!this.lockedExplicitly && !this.lockedByClick && isMeaningfulTrackedElement(interactiveEl)) {
+          this.lockedByClick = true;
+          this.trackedBoxes = [];
+          this.lockTrackedElement(interactiveEl);
+          this.sampleTrackedBox(now);
         }
+
+        const target = buildStepTarget(interactiveEl);
+        const labelText = describeElement(interactiveEl, target);
+        this.pushAction({
+          t: Math.max(0, Math.round(now - this.startTime)),
+          type: 'click',
+          label: `Click "${labelText}"`,
+          target,
+        });
+      } else if (!this.lockedExplicitly && !this.trackedEl && isMeaningfulTrackedElement(event.target)) {
+        this.lockTrackedElement(event.target);
       }
 
       this.lastPointerSampleTime = now;
       this.recordPointer(event.clientX, event.clientY, now, true);
+    };
+
+    this.onKeyDown = (event: KeyboardEvent) => {
+      if (!this.recording || isReplayingSyntheticAction()) return;
+      if (!RECORDED_KEYS.has(event.key) && event.key !== 'Escape') return;
+      if (isEditableElement(event.target)) return;
+      if (event.target instanceof Node && isInsidePinPrUi(event.target)) return;
+
+      const now = getRawNow();
+      this.flushPendingInput();
+
+      const normalizedKey = event.key === ' ' ? 'Space' : event.key;
+      const targetEl =
+        event.target instanceof HTMLElement &&
+        event.target !== document.body &&
+        event.target !== document.documentElement
+          ? event.target
+          : null;
+
+      const target = targetEl ? buildStepTarget(targetEl) : undefined;
+      const step: ActionStep = {
+        t: Math.max(0, Math.round(now - this.startTime)),
+        type: 'keydown',
+        key: normalizedKey,
+        label: targetEl
+          ? `Press ${normalizedKey} on "${describeElement(targetEl, target)}"`
+          : `Press ${normalizedKey}`,
+      };
+      if (target) {
+        step.target = target;
+      }
+      this.pushAction(step);
+    };
+
+    this.onInput = (event: Event) => {
+      if (!this.recording || isReplayingSyntheticAction()) return;
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (isInsidePinPrUi(target)) return;
+
+      const sensitive = isSensitiveElement(target);
+      let rawValue = '';
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement
+      ) {
+        rawValue = target.value;
+      } else if (target.isContentEditable) {
+        rawValue = target.textContent ?? '';
+      } else {
+        return;
+      }
+
+      const value = sensitive ? '[redacted]' : rawValue.slice(0, 80);
+
+      if (this.pendingInput && this.pendingInput.element !== target) {
+        this.flushPendingInput();
+      } else if (this.pendingInput) {
+        clearTimeout(this.pendingInput.timer);
+      }
+
+      const rawTs = getRawNow();
+      const timer = setTimeout(() => {
+        this.flushPendingInput();
+      }, CLIP_INPUT_DEBOUNCE_MS);
+
+      this.pendingInput = {
+        element: target,
+        value,
+        sensitive,
+        rawTs,
+        timer,
+      };
     };
   }
 
@@ -159,9 +280,13 @@ export class MotionRecorder {
     this.mutationBuckets = new Map();
     this.pointerSamples = [];
     this.trackedBoxes = [];
+    this.actions = [];
+    this.lastRoute = getCurrentRoute();
+    this.clearPendingInput();
     this.trackedEl = null;
     this.trackedLabel = undefined;
     this.lockedExplicitly = false;
+    this.lockedByClick = false;
     this.onAutoStop = onAutoStop ?? null;
 
     if (trackedElement && !isInsidePinPrUi(trackedElement)) {
@@ -177,6 +302,23 @@ export class MotionRecorder {
     window.addEventListener('click', this.onClick, {
       capture: true,
       passive: true,
+    });
+    document.addEventListener('keydown', this.onKeyDown, { capture: true });
+    document.addEventListener('input', this.onInput, { capture: true });
+    this.unsubscribeRoute = subscribeToRouteChanges((nextRoute) => {
+      if (!this.recording || isReplayingSyntheticAction()) {
+        this.lastRoute = nextRoute;
+        return;
+      }
+      if (nextRoute === this.lastRoute) return;
+      this.flushPendingInput();
+      this.lastRoute = nextRoute;
+      this.pushAction({
+        t: Math.max(0, Math.round(getRawNow() - this.startTime)),
+        type: 'navigate',
+        route: nextRoute,
+        label: `Navigate to ${nextRoute}`,
+      });
     });
 
     if (typeof MutationObserver !== 'undefined' && document.body) {
@@ -259,6 +401,12 @@ export class MotionRecorder {
       ? Math.max(0, Math.round(endTime - this.startTime))
       : 0;
 
+    if (this.recording) {
+      this.flushPendingInput();
+    } else {
+      this.clearPendingInput();
+    }
+
     this.recording = false;
     this.onAutoStop = null;
 
@@ -276,6 +424,12 @@ export class MotionRecorder {
       capture: true,
     });
     window.removeEventListener('click', this.onClick, { capture: true });
+    document.removeEventListener('keydown', this.onKeyDown, { capture: true });
+    document.removeEventListener('input', this.onInput, { capture: true });
+    if (this.unsubscribeRoute) {
+      this.unsubscribeRoute();
+      this.unsubscribeRoute = null;
+    }
 
     let totalDelta = 0;
     let maxFrameMs = 0;
@@ -317,12 +471,54 @@ export class MotionRecorder {
       clip.trackedBoxes = [...this.trackedBoxes];
     }
 
+    if (this.actions.length > 0) {
+      clip.actions = [...this.actions];
+    }
+
     // Release DOM references so detached subtrees are never retained after stopping
     this.trackedEl = null;
     this.trackedLabel = undefined;
     this.lockedExplicitly = false;
+    this.lockedByClick = false;
+    this.actions = [];
 
     return clip;
+  }
+
+  private pushAction(step: ActionStep): void {
+    if (this.actions.length >= MAX_CLIP_ACTIONS) return;
+    this.actions.push(step);
+  }
+
+  private clearPendingInput(): void {
+    if (this.pendingInput) {
+      clearTimeout(this.pendingInput.timer);
+      this.pendingInput = null;
+    }
+  }
+
+  private flushPendingInput(): void {
+    const pending = this.pendingInput;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingInput = null;
+
+    const target = buildStepTarget(pending.element);
+    const fieldName = describeElement(pending.element, target);
+    const isSelect = pending.element instanceof HTMLSelectElement;
+    const displayVal = pending.sensitive
+      ? '[redacted]'
+      : `"${truncateLabel(pending.value, 28)}"`;
+
+    this.pushAction({
+      t: Math.max(0, Math.round(pending.rawTs - this.startTime)),
+      type: 'input',
+      label: isSelect
+        ? `Select ${displayVal} in "${fieldName}"`
+        : `Type ${displayVal} in "${fieldName}"`,
+      target,
+      value: pending.sensitive ? '[redacted]' : pending.value,
+    });
   }
 
   private lockTrackedElement(el: HTMLElement): void {

@@ -66,7 +66,26 @@ export function isSensitiveElement(el: Element): boolean {
 
 const MAX_BUFFER_SIZE = 12;
 const INPUT_DEBOUNCE_MS = 400;
-const RECORDED_KEYS = new Set(['Enter', ' ', 'Space', 'ArrowDown', 'ArrowUp', 'Tab']);
+export const RECORDED_KEYS = new Set(['Enter', ' ', 'Space', 'ArrowDown', 'ArrowUp', 'Tab']);
+
+let syntheticReplayDepth = 0;
+
+/**
+ * Returns true while Calque is synthetically dispatching a replayed DOM action,
+ * so ActionRecorder and MotionRecorder never record their own replay events.
+ */
+export function isReplayingSyntheticAction(): boolean {
+  return syntheticReplayDepth > 0;
+}
+
+export function withSyntheticReplayGuard<T>(fn: () => T): T {
+  syntheticReplayDepth += 1;
+  try {
+    return fn();
+  } finally {
+    syntheticReplayDepth = Math.max(0, syntheticReplayDepth - 1);
+  }
+}
 
 const INTERACTIVE_SELECTOR = [
   'button',
@@ -213,14 +232,14 @@ export function subscribeToRouteChanges(
   };
 }
 
-function isEditableElement(target: EventTarget | null): boolean {
+export function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
   const tag = target.tagName.toLowerCase();
   return tag === 'input' || tag === 'textarea' || tag === 'select';
 }
 
-function buildStepTarget(el: HTMLElement): NonNullable<ActionStep['target']> {
+export function buildStepTarget(el: HTMLElement): NonNullable<ActionStep['target']> {
   const testId =
     el.getAttribute('data-testid')?.trim() ||
     el.getAttribute('data-test')?.trim() ||
@@ -245,7 +264,7 @@ function buildStepTarget(el: HTMLElement): NonNullable<ActionStep['target']> {
   return target;
 }
 
-function describeElement(
+export function describeElement(
   el: HTMLElement,
   target?: NonNullable<ActionStep['target']>
 ): string {
@@ -267,13 +286,13 @@ function describeElement(
   return target?.tagName ?? el.tagName.toLowerCase();
 }
 
-function truncateLabel(text: string, maxLen: number): string {
+export function truncateLabel(text: string, maxLen: number): string {
   const clean = text.replace(/\s+/g, ' ').trim();
   if (clean.length <= maxLen) return clean;
   return `${clean.slice(0, maxLen - 1)}…`;
 }
 
-function resolveInteractiveTarget(rawTarget: EventTarget | null): HTMLElement | null {
+export function resolveInteractiveTarget(rawTarget: EventTarget | null): HTMLElement | null {
   if (!(rawTarget instanceof Element)) return null;
   if (isInsidePinPrUi(rawTarget)) return null;
 
@@ -315,7 +334,7 @@ export class ActionRecorder {
 
   constructor() {
     this.onClick = (event: MouseEvent) => {
-      if (!this.running) return;
+      if (!this.running || isReplayingSyntheticAction()) return;
       if (event.target instanceof Node && isInsidePinPrUi(event.target)) return;
 
       this.flushPendingInput();
@@ -333,7 +352,7 @@ export class ActionRecorder {
     };
 
     this.onKeyDown = (event: KeyboardEvent) => {
-      if (!this.running) return;
+      if (!this.running || isReplayingSyntheticAction()) return;
       if (!RECORDED_KEYS.has(event.key)) return;
       // Avoid capture-phase DOM scans while typing inside editable fields
       if (isEditableElement(event.target)) return;
@@ -366,7 +385,7 @@ export class ActionRecorder {
     };
 
     this.onInput = (event: Event) => {
-      if (!this.running) return;
+      if (!this.running || isReplayingSyntheticAction()) return;
       const target = event.target;
       if (!(target instanceof HTMLElement)) return;
       if (isInsidePinPrUi(target)) return;
@@ -493,6 +512,10 @@ export class ActionRecorder {
   }
 
   private handleRouteChange(nextRoute: string): void {
+    if (isReplayingSyntheticAction()) {
+      this.lastRoute = nextRoute;
+      return;
+    }
     if (nextRoute === this.lastRoute) return;
 
     this.flushPendingInput();
@@ -518,7 +541,7 @@ function escapeAttrValue(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
-function findStepTarget(
+export function findStepTarget(
   target: NonNullable<ActionStep['target']>
 ): HTMLElement | null {
   const expectedTag = target.tagName.toLowerCase();
@@ -810,6 +833,11 @@ function dispatchRealisticClick(el: HTMLElement): void {
   const rect = el.getBoundingClientRect();
   const clientX = rect.left + rect.width / 2;
   const clientY = rect.top + rect.height / 2;
+  const ownerWin = el.ownerDocument?.defaultView ?? undefined;
+  const safeView =
+    ownerWin && typeof Window !== 'undefined' && ownerWin instanceof Window
+      ? ownerWin
+      : undefined;
 
   const commonInit: MouseEventInit = {
     bubbles: true,
@@ -819,41 +847,55 @@ function dispatchRealisticClick(el: HTMLElement): void {
     clientY,
     button: 0,
     buttons: 1,
+    detail: 1,
+    ...(safeView ? { view: safeView } : {}),
   };
 
-  if (typeof PointerEvent !== 'undefined') {
-    el.dispatchEvent(
-      new PointerEvent('pointerdown', {
-        ...commonInit,
-        pointerId: 1,
-        pointerType: 'mouse',
-        isPrimary: true,
-      })
-    );
-  }
-  el.dispatchEvent(new MouseEvent('mousedown', commonInit));
-
-  if (typeof el.focus === 'function') {
-    try {
-      el.focus({ preventScroll: true });
-    } catch {
-      el.focus();
+  withSyntheticReplayGuard(() => {
+    if (typeof PointerEvent !== 'undefined') {
+      el.dispatchEvent(
+        new PointerEvent('pointerover', {
+          ...commonInit,
+          buttons: 0,
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+        })
+      );
+      el.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          ...commonInit,
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+        })
+      );
     }
-  }
+    el.dispatchEvent(new MouseEvent('mouseover', { ...commonInit, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent('mousedown', commonInit));
 
-  if (typeof PointerEvent !== 'undefined') {
-    el.dispatchEvent(
-      new PointerEvent('pointerup', {
-        ...commonInit,
-        buttons: 0,
-        pointerId: 1,
-        pointerType: 'mouse',
-        isPrimary: true,
-      })
-    );
-  }
-  el.dispatchEvent(new MouseEvent('mouseup', { ...commonInit, buttons: 0 }));
-  el.dispatchEvent(new MouseEvent('click', { ...commonInit, buttons: 0 }));
+    if (typeof el.focus === 'function') {
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
+    }
+
+    if (typeof PointerEvent !== 'undefined') {
+      el.dispatchEvent(
+        new PointerEvent('pointerup', {
+          ...commonInit,
+          buttons: 0,
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+        })
+      );
+    }
+    el.dispatchEvent(new MouseEvent('mouseup', { ...commonInit, buttons: 0 }));
+    el.dispatchEvent(new MouseEvent('click', { ...commonInit, buttons: 0 }));
+  });
 }
 
 function dispatchRealisticKey(el: HTMLElement, keyName: string): void {
@@ -867,24 +909,115 @@ function dispatchRealisticKey(el: HTMLElement, keyName: string): void {
           ? 'Tab'
           : keyName;
 
-  if (typeof el.focus === 'function') {
-    try {
-      el.focus({ preventScroll: true });
-    } catch {
-      el.focus();
+  withSyntheticReplayGuard(() => {
+    if (typeof el.focus === 'function') {
+      try {
+        el.focus({ preventScroll: true });
+      } catch {
+        el.focus();
+      }
     }
+
+    const init: KeyboardEventInit = {
+      key,
+      code,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+    };
+
+    el.dispatchEvent(new KeyboardEvent('keydown', init));
+    el.dispatchEvent(new KeyboardEvent('keyup', init));
+  });
+}
+
+function findElementAtViewportPoint(x: number, y: number): HTMLElement | null {
+  if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') {
+    return null;
+  }
+  try {
+    const stack = document.elementsFromPoint(x, y);
+    for (const node of stack) {
+      if (!node || isInsidePinPrUi(node)) continue;
+      const target = resolveInteractiveTarget(node);
+      if (target && !isInsidePinPrUi(target) && isElementVisible(target)) {
+        return target;
+      }
+    }
+  } catch {
+    // Ignore environments without elementsFromPoint
+  }
+  return null;
+}
+
+/**
+ * Synchronously resolves and dispatches a single recorded ActionStep on the live page.
+ * Used by MotionPlayer to replay real DOM interactions in lockstep with the clip playhead.
+ */
+export function executeActionStepNow(
+  step: ActionStep,
+  fallbackCoords?: { x: number; y: number }
+): { ok: boolean; rect?: { x: number; y: number; width: number; height: number } } {
+  if (step.type === 'navigate') {
+    const targetRoute = step.route ? normalizeRoute(step.route) : undefined;
+    if (targetRoute && targetRoute !== getCurrentRoute()) {
+      withSyntheticReplayGuard(() => {
+        try {
+          window.history.pushState({}, '', targetRoute);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } catch {
+          // Ignore navigation errors inside restricted contexts
+        }
+      });
+    }
+    return { ok: true };
   }
 
-  const init: KeyboardEventInit = {
-    key,
-    code,
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-  };
+  let targetEl: HTMLElement | null = step.target ? findStepTarget(step.target) : null;
 
-  el.dispatchEvent(new KeyboardEvent('keydown', init));
-  el.dispatchEvent(new KeyboardEvent('keyup', init));
+  if (!targetEl && step.type === 'click' && fallbackCoords) {
+    targetEl = findElementAtViewportPoint(fallbackCoords.x, fallbackCoords.y);
+  }
+
+  if (!targetEl && step.type === 'keydown') {
+    targetEl =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : document.body;
+  }
+
+  if (!targetEl) {
+    return { ok: false };
+  }
+
+  const rect = toRectBox(targetEl);
+
+  if (step.type === 'click') {
+    dispatchRealisticClick(targetEl);
+  } else if (step.type === 'keydown') {
+    dispatchRealisticKey(targetEl, step.key ?? 'Enter');
+  } else if (step.type === 'input') {
+    withSyntheticReplayGuard(() => {
+      if (typeof targetEl.focus === 'function') {
+        try {
+          targetEl.focus({ preventScroll: true });
+        } catch {
+          targetEl.focus();
+        }
+      }
+      if (
+        step.value !== undefined &&
+        step.value !== '[redacted]' &&
+        !isSensitiveElement(targetEl)
+      ) {
+        setNativeControlValue(targetEl, step.value);
+        targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+        targetEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+  }
+
+  return { ok: true, rect };
 }
 
 const STEP_PACING_MS = 220;
@@ -926,12 +1059,14 @@ export async function replayActionSteps(
 
       const targetRoute = step.route ? normalizeRoute(step.route) : undefined;
       if (targetRoute && targetRoute !== getCurrentRoute()) {
-        try {
-          window.history.pushState({}, '', targetRoute);
-          window.dispatchEvent(new PopStateEvent('popstate'));
-        } catch {
-          window.location.href = targetRoute;
-        }
+        withSyntheticReplayGuard(() => {
+          try {
+            window.history.pushState({}, '', targetRoute);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          } catch {
+            window.location.href = targetRoute;
+          }
+        });
       }
 
       onProgress?.({
@@ -1009,22 +1144,24 @@ export async function replayActionSteps(
     } else if (step.type === 'keydown') {
       dispatchRealisticKey(targetEl, step.key ?? 'Enter');
     } else if (step.type === 'input') {
-      if (typeof targetEl.focus === 'function') {
-        try {
-          targetEl.focus({ preventScroll: true });
-        } catch {
-          targetEl.focus();
+      withSyntheticReplayGuard(() => {
+        if (typeof targetEl.focus === 'function') {
+          try {
+            targetEl.focus({ preventScroll: true });
+          } catch {
+            targetEl.focus();
+          }
         }
-      }
-      if (
-        step.value !== undefined &&
-        step.value !== '[redacted]' &&
-        !isSensitiveElement(targetEl)
-      ) {
-        setNativeControlValue(targetEl, step.value);
-        targetEl.dispatchEvent(new Event('input', { bubbles: true }));
-        targetEl.dispatchEvent(new Event('change', { bubbles: true }));
-      }
+        if (
+          step.value !== undefined &&
+          step.value !== '[redacted]' &&
+          !isSensitiveElement(targetEl)
+        ) {
+          setNativeControlValue(targetEl, step.value);
+          targetEl.dispatchEvent(new Event('input', { bubbles: true }));
+          targetEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      });
     }
 
     onProgress?.({
