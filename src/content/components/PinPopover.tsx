@@ -863,25 +863,18 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                 <path
                   d={tetherGeometry.path}
                   fill="none"
-                  stroke="rgba(10, 11, 15, 0.5)"
-                  strokeWidth="4"
-                  strokeLinecap="round"
-                />
-                <path
-                  d={tetherGeometry.path}
-                  fill="none"
                   stroke={tetherColor}
-                  strokeWidth={isDragging || isDraggingPin ? '2.1' : '1.75'}
+                  strokeWidth={isDragging || isDraggingPin ? '1.75' : '1.5'}
+                  strokeDasharray="4 4"
                   strokeLinecap="round"
-                  opacity={isDragging || isDraggingPin ? 0.96 : 0.8}
+                  opacity={isDragging || isDraggingPin ? 0.78 : 0.52}
                 />
                 <circle
                   cx={tetherGeometry.endX}
                   cy={tetherGeometry.endY}
-                  r="3.5"
+                  r="3"
                   fill={tetherColor}
-                  stroke="#0f1014"
-                  strokeWidth="1.4"
+                  opacity={isDragging || isDraggingPin ? 0.92 : 0.7}
                 />
               </svg>
             )}
@@ -1038,7 +1031,6 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             className={`pinpr-popover-header pinpr-popover-header--draggable ${
               isDragging ? 'pinpr-popover-header--dragging' : ''
             }`}
-            title={manualPos ? 'Drag to move · Double-click to reset position' : 'Drag to move'}
             onPointerDown={handleHeaderPointerDown}
             onPointerMove={handleHeaderPointerMove}
             onPointerUp={finishHeaderDrag}
@@ -1517,7 +1509,6 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
           className={`pinpr-popover-header pinpr-popover-header--draggable ${
             isDragging ? 'pinpr-popover-header--dragging' : ''
           }`}
-          title={manualPos ? 'Drag to move · Double-click to reset position' : 'Drag to move'}
           onPointerDown={handleHeaderPointerDown}
           onPointerMove={handleHeaderPointerMove}
           onPointerUp={finishHeaderDrag}
