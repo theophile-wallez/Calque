@@ -14,7 +14,9 @@ import {
   DEFAULT_GITHUB_OAUTH_CLIENT_ID,
   type ExtensionSettings,
   type PinThread,
+  type PrImpactSummary,
   type PrRef,
+  type PrReviewGuide,
   type RuntimeMessage,
 } from '../shared/types';
 import {
@@ -24,6 +26,14 @@ import {
   rankPrCandidates,
   type RankedPrCandidatesResult,
 } from '../shared/url-matcher';
+import {
+  AiApiError,
+  draftBatchSummaryWithAi,
+  generateReviewGuideWithAi,
+  polishPinWithAi,
+  verifyAiConfig,
+  type AiClientConfig,
+} from './ai-client';
 import { pollGithubDeviceFlow, startGithubDeviceFlow } from './device-flow';
 import { GithubApiError, GithubClient } from './github-client';
 import { createLinearIssueFromPin, listLinearTeams } from './linear-client';
@@ -46,12 +56,41 @@ if (typeof chrome !== 'undefined' && chrome.storage?.local?.setAccessLevel) {
 const syncEngine = new SyncEngine();
 
 const DISCOVERY_MISS_TTL_MS = 60_000;
+const MAX_REVIEW_GUIDE_CACHE = 16;
 const inFlightDiscoveries = new Map<string, Promise<RankedPrCandidatesResult>>();
 const discoveryMissCache = new Map<string, number>();
+const reviewGuideCache = new Map<string, PrReviewGuide>();
 
 export function clearDiscoveryCaches(): void {
   inFlightDiscoveries.clear();
   discoveryMissCache.clear();
+}
+
+export function clearAiCaches(): void {
+  reviewGuideCache.clear();
+}
+
+function buildReviewGuideCacheKey(
+  pr: PrRef,
+  impact: PrImpactSummary,
+  config: AiClientConfig
+): string {
+  const filesSig = impact.files
+    .map((f) => `${f.filename}:${f.status}:${f.additions}:${f.deletions}`)
+    .join('|');
+  return `${pr.owner}/${pr.repo}#${pr.prNumber}:${config.provider}:${config.model}:${filesSig}`;
+}
+
+function getActiveAiConfig(settings: ExtensionSettings): AiClientConfig | null {
+  if (!settings.aiEnabled || !settings.aiApiKey.trim()) {
+    return null;
+  }
+  return {
+    provider: settings.aiProvider,
+    apiKey: settings.aiApiKey.trim(),
+    model: settings.aiModel.trim(),
+    baseUrl: settings.aiBaseUrl.trim(),
+  };
 }
 
 function clearMissCacheForHostTemplate(hostTemplate: string): void {
@@ -118,8 +157,10 @@ function redactSettingsForContent(settings: ExtensionSettings): ExtensionSetting
     ...settings,
     githubToken: '',
     linearApiKey: '',
+    aiApiKey: '',
     hasGithubToken: Boolean(settings.githubToken.trim()),
     hasLinearApiKey: Boolean(settings.linearApiKey.trim()),
+    hasAiApiKey: Boolean(settings.aiApiKey.trim()),
   };
 }
 
@@ -171,6 +212,7 @@ export async function handleRuntimeMessage(
       }
 
       let tokenChanged = false;
+      let aiConfigChanged = false;
       const settings = await saveSettings((prev) => {
         if (
           message.settings.githubToken !== undefined &&
@@ -178,11 +220,25 @@ export async function handleRuntimeMessage(
         ) {
           tokenChanged = true;
         }
+        if (
+          (message.settings.aiProvider !== undefined &&
+            message.settings.aiProvider !== prev.aiProvider) ||
+          (message.settings.aiModel !== undefined && message.settings.aiModel !== prev.aiModel) ||
+          (message.settings.aiBaseUrl !== undefined &&
+            message.settings.aiBaseUrl !== prev.aiBaseUrl) ||
+          (message.settings.aiApiKey !== undefined &&
+            message.settings.aiApiKey !== prev.aiApiKey)
+        ) {
+          aiConfigChanged = true;
+        }
         return message.settings;
       });
       if (tokenChanged) {
         syncEngine.clearCache();
         discoveryMissCache.clear();
+      }
+      if (aiConfigChanged) {
+        reviewGuideCache.clear();
       }
       return { ok: true, settings };
     }
@@ -731,6 +787,85 @@ export async function handleRuntimeMessage(
       return { ok: true, ...result };
     }
 
+    case 'VERIFY_AI_CONFIG': {
+      if (!isExtensionPage) {
+        return {
+          ok: false,
+          error: 'VERIFY_AI_CONFIG is only allowed from Calque extension pages.',
+        };
+      }
+      const result = await verifyAiConfig({
+        provider: message.provider,
+        apiKey: message.apiKey,
+        model: message.model,
+        ...(message.baseUrl !== undefined ? { baseUrl: message.baseUrl } : {}),
+      });
+      return { ok: true, ...result };
+    }
+
+    case 'AI_POLISH_PIN': {
+      const settings = await getSettings();
+      const config = getActiveAiConfig(settings);
+      if (!config) {
+        return {
+          ok: false,
+          error: 'AI is not enabled. Configure your API key under Calque Settings → AI.',
+        };
+      }
+      const result = await polishPinWithAi(config, {
+        draftBody: message.draftBody,
+        currentCategory: message.currentCategory,
+        anchor: message.anchor,
+        context: message.context,
+        ...(message.motionClip ? { motionClip: message.motionClip } : {}),
+        ...(message.replayStepLabels ? { replayStepLabels: message.replayStepLabels } : {}),
+      });
+      return { ok: true, result };
+    }
+
+    case 'AI_GENERATE_REVIEW_GUIDE': {
+      const settings = await getSettings();
+      const config = getActiveAiConfig(settings);
+      if (!config) {
+        return {
+          ok: false,
+          error: 'AI is not enabled. Configure your API key under Calque Settings → AI.',
+        };
+      }
+      const cacheKey = buildReviewGuideCacheKey(message.pr, message.impact, config);
+      if (!message.force) {
+        const cached = reviewGuideCache.get(cacheKey);
+        if (cached) {
+          // Refresh LRU recency
+          reviewGuideCache.delete(cacheKey);
+          reviewGuideCache.set(cacheKey, cached);
+          return { ok: true, guide: cached, cached: true };
+        }
+      }
+      const guide = await generateReviewGuideWithAi(config, message.pr, message.impact);
+      if (reviewGuideCache.size >= MAX_REVIEW_GUIDE_CACHE) {
+        const oldestKey = reviewGuideCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          reviewGuideCache.delete(oldestKey);
+        }
+      }
+      reviewGuideCache.set(cacheKey, guide);
+      return { ok: true, guide, cached: false };
+    }
+
+    case 'AI_DRAFT_BATCH_SUMMARY': {
+      const settings = await getSettings();
+      const config = getActiveAiConfig(settings);
+      if (!config) {
+        return {
+          ok: false,
+          error: 'AI is not enabled. Configure your API key under Calque Settings → AI.',
+        };
+      }
+      const result = await draftBatchSummaryWithAi(config, message.pr, message.pendingPins);
+      return { ok: true, result };
+    }
+
     case 'BROADCAST_PINS_UPDATED':
     case 'BROADCAST_PENDING_UPDATED': {
       return { ok: true };
@@ -792,7 +927,11 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
           const response: RuntimeResponse = {
             ok: false,
             error: errorMessage,
-            ...(err instanceof GithubApiError ? { status: err.status } : {}),
+            ...(err instanceof GithubApiError
+              ? { status: err.status }
+              : err instanceof AiApiError && err.status !== undefined
+                ? { status: err.status }
+                : {}),
           };
           sendResponse(response);
         });

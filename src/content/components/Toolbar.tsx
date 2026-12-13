@@ -19,8 +19,10 @@ import {
   MapPinPlus,
   Minus,
   Pencil,
+  RotateCcw,
   Send,
   Snowflake,
+  Sparkles,
   Square,
   Trash2,
   UserRound,
@@ -60,6 +62,8 @@ export interface ToolbarProps {
   reviewPopoverOpen: boolean;
   reviewError?: string | null;
   reviewItemErrors?: Record<string, string>;
+  aiEnabled?: boolean;
+  onDraftSummaryNote?: () => Promise<string>;
   onDismissReviewError?: () => void;
   onToggleReviewPopover: () => void;
   onSubmitReview: (summaryNote: string) => void;
@@ -250,6 +254,8 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   reviewPopoverOpen,
   reviewError,
   reviewItemErrors,
+  aiEnabled,
+  onDraftSummaryNote,
   onDismissReviewError,
   onToggleReviewPopover,
   onSubmitReview,
@@ -293,8 +299,22 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
 
   // Submit Review sheet state
   const [summaryNote, setSummaryNote] = useState('');
+  const [previousSummaryNote, setPreviousSummaryNote] = useState<string | null>(null);
+  const [draftingSummary, setDraftingSummary] = useState(false);
+  const [summaryAiError, setSummaryAiError] = useState<string | null>(null);
+  const summaryDraftSeqRef = useRef(0);
   const [confirmDiscardAll, setConfirmDiscardAll] = useState(false);
   const discardConfirmTimerRef = useRef<number | null>(null);
+
+  const prIdentity = pr ? `${pr.isDemo ? 'demo:' : ''}${pr.owner}/${pr.repo}#${pr.prNumber}` : '';
+
+  useEffect(() => {
+    summaryDraftSeqRef.current += 1;
+    setDraftingSummary(false);
+    setSummaryNote('');
+    setPreviousSummaryNote(null);
+    setSummaryAiError(null);
+  }, [prIdentity]);
 
   useEffect(() => {
     return () => {
@@ -315,12 +335,39 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
       }
     }
     if (pendingPins.length === 0) {
+      summaryDraftSeqRef.current += 1;
+      setDraftingSummary(false);
       setSummaryNote('');
+      setPreviousSummaryNote(null);
+      setSummaryAiError(null);
     }
   }, [reviewPopoverOpen, pendingPins.length]);
 
+  const handleDraftSummaryClick = async () => {
+    if (!onDraftSummaryNote || draftingSummary || submittingReview || pendingPins.length === 0) {
+      return;
+    }
+    const seq = ++summaryDraftSeqRef.current;
+    setDraftingSummary(true);
+    setSummaryAiError(null);
+    const prev = summaryNote;
+    try {
+      const drafted = await onDraftSummaryNote();
+      if (summaryDraftSeqRef.current !== seq) return;
+      setPreviousSummaryNote(prev);
+      setSummaryNote(drafted);
+    } catch (err: unknown) {
+      if (summaryDraftSeqRef.current !== seq) return;
+      setSummaryAiError(err instanceof Error ? err.message : 'Failed to draft summary with AI.');
+    } finally {
+      if (summaryDraftSeqRef.current === seq) {
+        setDraftingSummary(false);
+      }
+    }
+  };
+
   const handleDiscardAllClick = () => {
-    if (submittingReview) return;
+    if (submittingReview || draftingSummary) return;
     if (!confirmDiscardAll) {
       setConfirmDiscardAll(true);
       if (discardConfirmTimerRef.current !== null) {
@@ -341,7 +388,8 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
   };
 
   const handleSubmitReviewClick = () => {
-    if (submittingReview || pendingPins.length === 0) return;
+    if (submittingReview || draftingSummary || pendingPins.length === 0) return;
+    summaryDraftSeqRef.current += 1;
     onSubmitReview(summaryNote);
   };
 
@@ -792,7 +840,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                         <button
                           type="button"
                           className="calque-review-row-btn"
-                          disabled={submittingReview}
+                          disabled={submittingReview || draftingSummary}
                           title="Post now"
                           aria-label="Post this comment now"
                           onClick={(e) => {
@@ -805,7 +853,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                         <button
                           type="button"
                           className="calque-review-row-btn calque-review-row-btn--danger"
-                          disabled={submittingReview}
+                          disabled={submittingReview || draftingSummary}
                           title="Discard draft"
                           aria-label="Discard this draft"
                           onClick={(e) => {
@@ -839,13 +887,59 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                     )}
                   </div>
                 )}
+                {aiEnabled && onDraftSummaryNote && pendingPins.length > 0 && (
+                  <div className="pinpr-ai-strip-row" style={{ marginBottom: 6 }}>
+                    <button
+                      type="button"
+                      className="pinpr-ai-btn"
+                      disabled={draftingSummary || submittingReview}
+                      onClick={() => void handleDraftSummaryClick()}
+                      title="Draft a concise PR review summary from your staged pins"
+                    >
+                      {draftingSummary ? (
+                        <>
+                          <Loader2 size={11} className="pinpr-spin" />
+                          <span>Drafting summary…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles size={11} />
+                          <span>Draft summary</span>
+                        </>
+                      )}
+                    </button>
+                    {previousSummaryNote !== null && !draftingSummary && (
+                      <button
+                        type="button"
+                        className="pinpr-ai-chip"
+                        onClick={() => {
+                          setSummaryNote(previousSummaryNote);
+                          setPreviousSummaryNote(null);
+                          setSummaryAiError(null);
+                        }}
+                        title="Restore previous summary note"
+                      >
+                        <RotateCcw size={10} />
+                        <span>Undo</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+                {summaryAiError && (
+                  <div className="pinpr-ai-error" role="alert" style={{ marginBottom: 6 }}>
+                    {summaryAiError}
+                  </div>
+                )}
                 <textarea
                   rows={2}
                   className="calque-review-textarea"
                   placeholder="Add an optional summary note for this review..."
                   value={summaryNote}
-                  disabled={submittingReview}
-                  onChange={(e) => setSummaryNote(e.target.value)}
+                  disabled={submittingReview || draftingSummary}
+                  onChange={(e) => {
+                    setSummaryNote(e.target.value);
+                    if (summaryAiError) setSummaryAiError(null);
+                  }}
                   onKeyDown={(e) => {
                     if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                       e.preventDefault();
@@ -866,7 +960,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                   className={`calque-review-discard-btn ${
                     confirmDiscardAll ? 'calque-review-discard-btn--confirm' : ''
                   }`}
-                  disabled={submittingReview}
+                  disabled={submittingReview || draftingSummary}
                   onClick={handleDiscardAllClick}
                   title={
                     confirmDiscardAll
@@ -891,7 +985,7 @@ export const Toolbar: React.FC<ToolbarProps> = React.memo(({
                 <button
                   type="button"
                   className="calque-submit-review-btn"
-                  disabled={submittingReview || pendingPins.length === 0}
+                  disabled={submittingReview || draftingSummary || pendingPins.length === 0}
                   onClick={handleSubmitReviewClick}
                 >
                   {submittingReview ? (

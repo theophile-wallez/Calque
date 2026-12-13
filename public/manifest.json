@@ -18,6 +18,12 @@
     "https://github.com/*",
     "https://api.linear.app/*"
   ],
+  "optional_host_permissions": [
+    "https://api.anthropic.com/*",
+    "https://api.mistral.ai/*",
+    "https://api.openai.com/*",
+    "https://*/*"
+  ],
   "background": {
     "service_worker": "background.js",
     "type": "module"

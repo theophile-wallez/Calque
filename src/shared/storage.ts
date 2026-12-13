@@ -1,5 +1,7 @@
 import {
+  AI_PROVIDER_PRESETS,
   DEFAULT_SETTINGS,
+  type AiProvider,
   type ExtensionSettings,
   type IdeScheme,
   type LearnedRepoEntry,
@@ -9,6 +11,24 @@ import {
   type UrlRule,
 } from './types';
 import { isValidRepoSegment } from './url-matcher';
+
+const VALID_AI_PROVIDERS = new Set<AiProvider>(['anthropic', 'mistral', 'openai', 'custom']);
+
+function isAiProvider(value: unknown): value is AiProvider {
+  return typeof value === 'string' && VALID_AI_PROVIDERS.has(value as AiProvider);
+}
+
+function sanitizeHttpsUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? trimmed : '';
+  } catch {
+    return '';
+  }
+}
 
 const STORAGE_PREFIX = 'pinpr:';
 const SETTINGS_KEY = `${STORAGE_PREFIX}settings`;
@@ -24,6 +44,9 @@ export interface ManagedSettingsPolicy {
   pollIntervalMs?: number;
   autoActivate?: boolean;
   reviewMode?: ReviewSubmissionMode;
+  aiProvider?: AiProvider;
+  aiModel?: string;
+  aiBaseUrl?: string;
 }
 
 function hasChromeStorage(): boolean {
@@ -139,6 +162,16 @@ export async function getManagedSettings(): Promise<ManagedSettingsPolicy> {
   }
   if (raw.reviewMode === 'instant' || raw.reviewMode === 'batch') {
     policy.reviewMode = raw.reviewMode;
+  }
+  if (isAiProvider(raw.aiProvider)) {
+    policy.aiProvider = raw.aiProvider;
+  }
+  if (typeof raw.aiModel === 'string' && raw.aiModel.trim().length > 0) {
+    policy.aiModel = raw.aiModel.trim();
+  }
+  const managedAiBaseUrl = sanitizeHttpsUrl(raw.aiBaseUrl);
+  if (managedAiBaseUrl) {
+    policy.aiBaseUrl = managedAiBaseUrl;
   }
   const managedRules = sanitizeManagedUrlRules(raw.urlRules);
   if (managedRules.length > 0) {
@@ -352,6 +385,39 @@ function resolveSettingsWithManaged(
     reviewMode = DEFAULT_SETTINGS.reviewMode;
   }
 
+  let aiProvider: AiProvider;
+  if (isAiProvider(local.aiProvider)) {
+    aiProvider = local.aiProvider;
+  } else if (managed.aiProvider) {
+    aiProvider = managed.aiProvider;
+    managedKeys.push('aiProvider');
+  } else {
+    aiProvider = DEFAULT_SETTINGS.aiProvider;
+  }
+
+  const managedProviderMatches = !managed.aiProvider || aiProvider === managed.aiProvider;
+  const localAiModel = typeof local.aiModel === 'string' ? local.aiModel.trim() : '';
+  let aiModel: string;
+  if (localAiModel.length > 0) {
+    aiModel = localAiModel;
+  } else if (managed.aiModel && managedProviderMatches) {
+    aiModel = managed.aiModel;
+    managedKeys.push('aiModel');
+  } else {
+    aiModel = AI_PROVIDER_PRESETS[aiProvider].defaultModel;
+  }
+
+  const localAiBaseUrl = typeof local.aiBaseUrl === 'string' ? local.aiBaseUrl.trim() : '';
+  let aiBaseUrl: string;
+  if (localAiBaseUrl.length > 0) {
+    aiBaseUrl = localAiBaseUrl;
+  } else if (managed.aiBaseUrl && aiProvider === 'custom') {
+    aiBaseUrl = managed.aiBaseUrl;
+    managedKeys.push('aiBaseUrl');
+  } else {
+    aiBaseUrl = DEFAULT_SETTINGS.aiBaseUrl;
+  }
+
   const baseRules = Array.isArray(local.urlRules) ? local.urlRules : [...DEFAULT_SETTINGS.urlRules];
   let urlRules: UrlRule[];
   if (managed.urlRules && managed.urlRules.length > 0) {
@@ -389,6 +455,12 @@ function resolveSettingsWithManaged(
         : DEFAULT_SETTINGS.demoPersona,
     autoActivate,
     reviewMode,
+    aiEnabled:
+      typeof local.aiEnabled === 'boolean' ? local.aiEnabled : DEFAULT_SETTINGS.aiEnabled,
+    aiProvider,
+    aiApiKey: typeof local.aiApiKey === 'string' ? local.aiApiKey : DEFAULT_SETTINGS.aiApiKey,
+    aiModel,
+    aiBaseUrl,
   };
 
   if (local.githubUser) {
@@ -429,7 +501,12 @@ export function saveSettings(
       stored && typeof stored === 'object' ? { ...stored } : {};
 
     for (const [key, value] of Object.entries(partial)) {
-      if (key === 'managedKeys' || key === 'hasGithubToken' || key === 'hasLinearApiKey') {
+      if (
+        key === 'managedKeys' ||
+        key === 'hasGithubToken' ||
+        key === 'hasLinearApiKey' ||
+        key === 'hasAiApiKey'
+      ) {
         continue;
       }
       if (key === 'githubUser') {
@@ -484,6 +561,38 @@ export function saveSettings(
         if (value === 'instant' || value === 'batch') {
           nextStored.reviewMode = value;
         }
+        continue;
+      }
+      if (key === 'aiProvider') {
+        if (isAiProvider(value)) {
+          if (managed.aiProvider && value === managed.aiProvider) {
+            delete nextStored.aiProvider;
+          } else {
+            nextStored.aiProvider = value;
+          }
+        }
+        continue;
+      }
+      if (key === 'aiModel') {
+        const trimmed = typeof value === 'string' ? value.trim() : '';
+        if (!trimmed || (managed.aiModel && trimmed === managed.aiModel)) {
+          delete nextStored.aiModel;
+        } else {
+          nextStored.aiModel = trimmed;
+        }
+        continue;
+      }
+      if (key === 'aiBaseUrl') {
+        const trimmed = typeof value === 'string' ? value.trim() : '';
+        if (!trimmed || (managed.aiBaseUrl && trimmed === managed.aiBaseUrl)) {
+          delete nextStored.aiBaseUrl;
+        } else {
+          nextStored.aiBaseUrl = trimmed;
+        }
+        continue;
+      }
+      if (key === 'aiApiKey') {
+        nextStored.aiApiKey = typeof value === 'string' ? value.trim() : '';
         continue;
       }
       (nextStored as Record<string, unknown>)[key] = value;

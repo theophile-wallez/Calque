@@ -35,6 +35,7 @@ import { buildIdeUrl } from '../../shared/protocol';
 import {
   DRAW_COLORS,
   type ActionStep,
+  type AiPolishPinResult,
   type AnchorDrawing,
   type DebugSourceInfo,
   type DrawShapeKind,
@@ -69,6 +70,13 @@ export interface PinPopoverCreateProps {
   reviewMode?: ReviewSubmissionMode;
   pendingCount?: number;
   pageTimeScale?: SlowMoRate;
+  aiEnabled?: boolean;
+  onPolishDraft?: (input: {
+    draftBody: string;
+    currentCategory: PinCategory;
+    replayStepLabels?: string[];
+    motionClip?: MotionClip | null;
+  }) => Promise<AiPolishPinResult>;
   onUpdateDraftDrawing?: (drawing: AnchorDrawing) => void;
   onPreviewMoveDraftPin?: (point: { x: number; y: number } | null) => void;
   onMoveDraftPin?: (x: number, y: number) => void;
@@ -633,6 +641,22 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   const [localMotionClip, setLocalMotionClip] = useState<MotionClip | null>(
     props.mode === 'create' ? props.attachedMotionClip : null
   );
+  const [categoryTouched, setCategoryTouched] = useState(false);
+  const categoryTouchedRef = useRef(false);
+  categoryTouchedRef.current = categoryTouched;
+  const [polishing, setPolishing] = useState(false);
+  const [previousBody, setPreviousBody] = useState<string | null>(null);
+  const [previousCategory, setPreviousCategory] = useState<PinCategory | null>(null);
+  const [suggestedCategoryChip, setSuggestedCategoryChip] = useState<PinCategory | null>(null);
+  const [polishError, setPolishError] = useState<string | null>(null);
+  const shouldRefocusAfterPolishRef = useRef(false);
+
+  useEffect(() => {
+    if (!polishing && shouldRefocusAfterPolishRef.current) {
+      shouldRefocusAfterPolishRef.current = false;
+      textareaRef.current?.focus();
+    }
+  }, [polishing]);
 
   // View-mode state
   const [replyText, setReplyText] = useState('');
@@ -848,7 +872,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
       : null;
 
   if (props.mode === 'create') {
-    const canSubmit = body.trim().length > 0;
+    const canSubmit = body.trim().length > 0 && !polishing;
     const createIdeScheme: IdeScheme = props.ideScheme ?? 'cursor';
     const reviewMode: ReviewSubmissionMode = props.reviewMode ?? 'batch';
     const isBatchDefault = reviewMode === 'batch';
@@ -874,6 +898,59 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
       setLocalMotionClip(null);
       props.onClearMotionClip?.();
     };
+
+    const handlePolishDraft = async () => {
+      if (!props.onPolishDraft || polishing || !body.trim()) return;
+      setPolishing(true);
+      setPolishError(null);
+      setSuggestedCategoryChip(null);
+      const originalDraft = body;
+      const originalCategory = category;
+      try {
+        const res = await props.onPolishDraft({
+          draftBody: originalDraft,
+          currentCategory: originalCategory,
+          replayStepLabels:
+            includeSteps && editableSteps.length > 0
+              ? editableSteps.map((s) => s.label)
+              : undefined,
+          motionClip: localMotionClip,
+        });
+        setPreviousBody(originalDraft);
+        setPreviousCategory(originalCategory);
+        setBody(res.body);
+        if (res.categoryChanged) {
+          if (!categoryTouchedRef.current) {
+            setCategory(res.suggestedCategory);
+          } else {
+            setSuggestedCategoryChip(res.suggestedCategory);
+          }
+        }
+        shouldRefocusAfterPolishRef.current = true;
+      } catch (err: unknown) {
+        setPolishError(err instanceof Error ? err.message : 'Failed to polish note with AI.');
+        shouldRefocusAfterPolishRef.current = true;
+      } finally {
+        setPolishing(false);
+      }
+    };
+
+    const handleUndoPolish = () => {
+      if (previousBody === null) return;
+      setBody(previousBody);
+      if (previousCategory !== null) {
+        setCategory(previousCategory);
+      }
+      setPreviousBody(null);
+      setPreviousCategory(null);
+      setSuggestedCategoryChip(null);
+      setPolishError(null);
+      textareaRef.current?.focus();
+    };
+
+    const suggestedCategoryMeta = suggestedCategoryChip
+      ? CATEGORIES.find((c) => c.id === suggestedCategoryChip)
+      : null;
 
     return (
       <>
@@ -968,6 +1045,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                 <motion.button
                   key={cat.id}
                   type="button"
+                  disabled={polishing}
                   className={`pinpr-cat-btn ${isActive ? 'pinpr-cat-btn--active' : ''}`}
                   style={{
                     position: 'relative',
@@ -975,7 +1053,13 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                     borderColor: isActive ? 'transparent' : undefined,
                   }}
                   whileTap={{ scale: 0.96 }}
-                  onClick={() => setCategory(cat.id)}
+                  onClick={() => {
+                    setCategory(cat.id);
+                    setCategoryTouched(true);
+                    if (suggestedCategoryChip === cat.id) {
+                      setSuggestedCategoryChip(null);
+                    }
+                  }}
                 >
                   {isActive && (
                     <motion.span
@@ -1023,7 +1107,11 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             className="pinpr-textarea"
             placeholder="Describe the design, motion, or copy tweak…"
             value={body}
-            onChange={(e) => setBody(e.target.value)}
+            disabled={polishing}
+            onChange={(e) => {
+              setBody(e.target.value);
+              if (polishError) setPolishError(null);
+            }}
             onKeyDown={(e) => {
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault();
@@ -1034,6 +1122,80 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
               }
             }}
           />
+
+          {/* Optional BYOK AI Polish strip */}
+          {props.aiEnabled &&
+            props.onPolishDraft &&
+            (body.trim().length > 0 ||
+              previousBody !== null ||
+              suggestedCategoryMeta !== null ||
+              polishError !== null) && (
+              <div className="pinpr-ai-strip">
+                <div className="pinpr-ai-strip-row">
+                  <button
+                    type="button"
+                    className="pinpr-ai-btn"
+                    disabled={polishing || !body.trim()}
+                    onClick={() => void handlePolishDraft()}
+                    title="Refine draft with captured element styles & tokens"
+                  >
+                    {polishing ? (
+                      <>
+                        <Loader2 size={11} className="pinpr-spin" />
+                        <span>Polishing…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles size={11} />
+                        <span>Polish</span>
+                      </>
+                    )}
+                  </button>
+
+                  {previousBody !== null && !polishing && (
+                    <button
+                      type="button"
+                      className="pinpr-ai-chip"
+                      onClick={handleUndoPolish}
+                      title="Restore original draft"
+                    >
+                      <RotateCcw size={10} />
+                      <span>Undo</span>
+                    </button>
+                  )}
+
+                  {suggestedCategoryMeta && !polishing && (
+                    <span className="pinpr-ai-cat-suggest">
+                      <button
+                        type="button"
+                        className="pinpr-ai-chip pinpr-ai-chip--accent"
+                        onClick={() => {
+                          setCategory(suggestedCategoryMeta.id);
+                          setCategoryTouched(true);
+                          setSuggestedCategoryChip(null);
+                        }}
+                      >
+                        Switch to {suggestedCategoryMeta.label}?
+                      </button>
+                      <button
+                        type="button"
+                        className="pinpr-ai-chip-dismiss"
+                        aria-label="Dismiss category suggestion"
+                        onClick={() => setSuggestedCategoryChip(null)}
+                      >
+                        <X size={10} />
+                      </button>
+                    </span>
+                  )}
+                </div>
+
+                {polishError && (
+                  <div className="pinpr-ai-error" role="alert">
+                    {polishError}
+                  </div>
+                )}
+              </div>
+            )}
 
           {/* Recent Action Replay Steps */}
           {editableSteps.length > 0 && (

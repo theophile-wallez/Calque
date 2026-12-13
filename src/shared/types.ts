@@ -6,6 +6,89 @@ export type IdeScheme = 'cursor' | 'vscode' | 'zed';
 
 export type ReviewSubmissionMode = 'batch' | 'instant';
 
+export type AiProvider = 'anthropic' | 'mistral' | 'openai' | 'custom';
+
+export interface AiProviderPreset {
+  id: AiProvider;
+  label: string;
+  defaultModel: string;
+  modelSuggestions: readonly string[];
+  defaultBaseUrl: string;
+  hostOriginPattern: string;
+  apiKeyPlaceholder: string;
+}
+
+export const AI_PROVIDER_PRESETS: Record<AiProvider, AiProviderPreset> = {
+  anthropic: {
+    id: 'anthropic',
+    label: 'Anthropic',
+    defaultModel: 'claude-opus-5-5',
+    modelSuggestions: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+    defaultBaseUrl: 'https://api.anthropic.com',
+    hostOriginPattern: 'https://api.anthropic.com/*',
+    apiKeyPlaceholder: 'sk-ant-...',
+  },
+  mistral: {
+    id: 'mistral',
+    label: 'Mistral',
+    defaultModel: 'mistral-medium-latest',
+    modelSuggestions: ['mistral-medium-latest', 'mistral-small-latest', 'mistral-large-latest'],
+    defaultBaseUrl: 'https://api.mistral.ai/v1',
+    hostOriginPattern: 'https://api.mistral.ai/*',
+    apiKeyPlaceholder: 'mistral-...',
+  },
+  openai: {
+    id: 'openai',
+    label: 'OpenAI',
+    defaultModel: 'gpt-4.1-mini',
+    modelSuggestions: ['gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    hostOriginPattern: 'https://api.openai.com/*',
+    apiKeyPlaceholder: 'sk-...',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom',
+    defaultModel: '',
+    modelSuggestions: [],
+    defaultBaseUrl: '',
+    hostOriginPattern: 'https://*/*',
+    apiKeyPlaceholder: 'Bearer token / API key',
+  },
+};
+
+export interface AiPolishPinResult {
+  body: string;
+  suggestedCategory: PinCategory;
+  categoryChanged: boolean;
+}
+
+export type PrReviewGuideFocus = 'design' | 'motion' | 'copy' | 'interaction' | 'a11y';
+
+export interface PrReviewGuideItem {
+  id: string;
+  title: string;
+  detail: string;
+  focus: PrReviewGuideFocus;
+  route?: string;
+  filename?: string;
+}
+
+export interface PrReviewGuide {
+  summary: string;
+  items: PrReviewGuideItem[];
+  generatedAt: string;
+}
+
+export interface AiDraftBatchSummaryResult {
+  summaryNote: string;
+}
+
+export interface AiVerifyResult {
+  model: string;
+  latencyMs: number;
+}
+
 export interface PrRef {
   owner: string;
   repo: string;
@@ -313,6 +396,7 @@ export interface ExtensionSettings {
   /** Optional safe capability flags populated when secrets are redacted for content scripts. */
   hasGithubToken?: boolean;
   hasLinearApiKey?: boolean;
+  hasAiApiKey?: boolean;
   /** Setting keys currently supplied via organization Chrome policy (`chrome.storage.managed`). */
   managedKeys?: string[];
   /** Optional GitHub OAuth App / GitHub App Client ID for Device Flow / Web OAuth sign-in. */
@@ -343,6 +427,16 @@ export interface ExtensionSettings {
   autoActivate: boolean;
   /** Default pin/drawing submission behavior: 'batch' (Pending review, default) or 'instant' (post directly). */
   reviewMode: ReviewSubmissionMode;
+  /** Explicit opt-in switch for BYOK AI actions in the overlay (off by default). */
+  aiEnabled: boolean;
+  /** Selected BYOK AI provider. */
+  aiProvider: AiProvider;
+  /** User-supplied BYOK API key stored locally in chrome.storage.local only. */
+  aiApiKey: string;
+  /** Model identifier for the selected AI provider. */
+  aiModel: string;
+  /** Optional custom HTTPS OpenAI-compatible base URL (used when aiProvider === 'custom'). */
+  aiBaseUrl: string;
 }
 
 export type PrFileStatus = 'added' | 'modified' | 'removed' | 'renamed' | 'copied' | 'changed';
@@ -463,6 +557,36 @@ export type RuntimeMessage =
   | { type: 'DELETE_PENDING_PIN'; pr: PrRef; pinId: string }
   | { type: 'CLEAR_PENDING_PINS'; pr: PrRef }
   | { type: 'SUBMIT_REVIEW_BATCH'; pr: PrRef; pinIds?: string[]; summaryNote?: string }
+  | {
+      type: 'VERIFY_AI_CONFIG';
+      provider: AiProvider;
+      apiKey: string;
+      model: string;
+      baseUrl?: string;
+    }
+  | {
+      type: 'AI_POLISH_PIN';
+      draftBody: string;
+      currentCategory: PinCategory;
+      anchor: ElementAnchor;
+      context: PinContext;
+      motionClip?: Pick<
+        MotionClip,
+        'durationMs' | 'avgFps' | 'minFps' | 'droppedFrames' | 'maxFrameMs'
+      >;
+      replayStepLabels?: string[];
+    }
+  | {
+      type: 'AI_GENERATE_REVIEW_GUIDE';
+      pr: PrRef;
+      impact: PrImpactSummary;
+      force?: boolean;
+    }
+  | {
+      type: 'AI_DRAFT_BATCH_SUMMARY';
+      pr: PrRef;
+      pendingPins: PinThread[];
+    }
   | { type: 'BROADCAST_PINS_UPDATED'; pr: PrRef; pins: PinThread[]; lastSyncedAt: string }
   | { type: 'BROADCAST_PENDING_UPDATED'; pr: PrRef; pendingPins: PinThread[] }
   | { type: 'OPEN_OPTIONS' }
@@ -516,4 +640,9 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   demoPersona: 'Designer',
   autoActivate: true,
   reviewMode: 'batch',
+  aiEnabled: false,
+  aiProvider: 'anthropic',
+  aiApiKey: '',
+  aiModel: AI_PROVIDER_PRESETS.anthropic.defaultModel,
+  aiBaseUrl: '',
 };

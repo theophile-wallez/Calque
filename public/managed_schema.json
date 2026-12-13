@@ -55,6 +55,22 @@
       "description": "Default pin/drawing submission behavior: 'batch' or 'instant'.",
       "type": "string",
       "enum": ["batch", "instant"]
+    },
+    "aiProvider": {
+      "title": "Default AI Provider",
+      "description": "Default BYOK AI provider shown in Settings (users still provide their own API key).",
+      "type": "string",
+      "enum": ["anthropic", "mistral", "openai", "custom"]
+    },
+    "aiModel": {
+      "title": "Default AI Model",
+      "description": "Default model identifier for optional BYOK AI actions.",
+      "type": "string"
+    },
+    "aiBaseUrl": {
+      "title": "Default Custom AI Base URL",
+      "description": "Default HTTPS OpenAI-compatible base URL when aiProvider is 'custom'.",
+      "type": "string"
     }
   }
 }

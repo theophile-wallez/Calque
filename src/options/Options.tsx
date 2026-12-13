@@ -21,12 +21,15 @@ import {
   RotateCcw,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { getAiOriginPattern } from '../background/ai-client';
 import { saveSettings as saveSettingsDirect } from '../shared/storage';
 import type {
+  AiProvider,
   DeviceFlowStartResult,
   ExtensionSettings,
   GithubAuthCheckState,
@@ -38,6 +41,7 @@ import type {
   UrlRule,
 } from '../shared/types';
 import {
+  AI_PROVIDER_PRESETS,
   CALQUE_OAUTH_REDIRECT_URI,
   DEFAULT_GITHUB_OAUTH_CLIENT_ID,
   DEFAULT_GITHUB_OAUTH_EXCHANGE_URL,
@@ -54,7 +58,7 @@ const PERSONAS = ['Designer', 'Developer'] as const;
 
 const APP_VERSION = typeof __PINPR_VERSION__ !== 'undefined' ? __PINPR_VERSION__ : '0.2.0';
 
-type SectionId = 'github' | 'preview-urls' | 'linear' | 'behavior' | 'shortcuts';
+type SectionId = 'github' | 'preview-urls' | 'linear' | 'ai' | 'behavior' | 'shortcuts';
 
 const NAV_SECTIONS: ReadonlyArray<{
   id: SectionId;
@@ -64,9 +68,12 @@ const NAV_SECTIONS: ReadonlyArray<{
   { id: 'github', label: 'GitHub', Icon: KeyRound },
   { id: 'preview-urls', label: 'Preview URLs', Icon: Link2 },
   { id: 'linear', label: 'Linear', Icon: Layers },
+  { id: 'ai', label: 'AI', Icon: Sparkles },
   { id: 'behavior', label: 'Behavior', Icon: Sliders },
   { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard },
 ];
+
+const AI_PROVIDERS: readonly AiProvider[] = ['anthropic', 'mistral', 'openai', 'custom'];
 
 interface RuntimeOkResponse {
   ok: true;
@@ -81,6 +88,8 @@ interface RuntimeOkResponse {
   status?: 'authorized' | 'pending' | 'slow_down' | 'expired' | 'denied';
   error?: string;
   teams?: LinearTeam[];
+  model?: string;
+  latencyMs?: number;
 }
 
 interface RuntimeErrResponse {
@@ -210,6 +219,17 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
   const [linearSuccess, setLinearSuccess] = useState<string | null>(null);
   const linearSaveTimerRef = useRef<number | null>(null);
 
+  // Optional BYOK AI state
+  const [aiApiKeyInput, setAiApiKeyInput] = useState<string>(boot.aiApiKey);
+  const [aiModelInput, setAiModelInput] = useState<string>(boot.aiModel);
+  const [aiBaseUrlInput, setAiBaseUrlInput] = useState<string>(boot.aiBaseUrl);
+  const [showAiKey, setShowAiKey] = useState<boolean>(false);
+  const [testingAi, setTestingAi] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiSuccess, setAiSuccess] = useState<string | null>(null);
+  const aiSaveTimerRef = useRef<number | null>(null);
+  const aiTestGenRef = useRef<number>(0);
+
   const [testUrl, setTestUrl] = useState<string>(
     'https://pr-1234.preview.example.com/settings/members'
   );
@@ -303,6 +323,9 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
         setOauthExchangeUrlInput(res.settings.githubOAuthExchangeUrl ?? '');
         setLinearSlugInput(res.settings.linearWorkspaceSlug);
         setLinearApiKeyInput(res.settings.linearApiKey);
+        setAiApiKeyInput(res.settings.aiApiKey);
+        setAiModelInput(res.settings.aiModel);
+        setAiBaseUrlInput(res.settings.aiBaseUrl);
         setAuthTab(inferInitialAuthTab(res.settings));
         if (res.settings.githubToken.trim() || res.settings.githubUser) {
           void runAuthCheck();
@@ -321,6 +344,9 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
       }
       if (linearSaveTimerRef.current !== null) {
         window.clearTimeout(linearSaveTimerRef.current);
+      }
+      if (aiSaveTimerRef.current !== null) {
+        window.clearTimeout(aiSaveTimerRef.current);
       }
       if (savedToastTimerRef.current !== null) {
         window.clearTimeout(savedToastTimerRef.current);
@@ -880,6 +906,157 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
     }
     return [];
   }, [linearTeams, settings.linearTeamId]);
+
+  // ---- Section 4: Optional BYOK AI ----
+  const aiPreset = AI_PROVIDER_PRESETS[settings.aiProvider];
+  const isAiConfigured = Boolean(settings.aiApiKey.trim());
+  const hasUnsavedAiBaseUrl =
+    settings.aiProvider === 'custom' &&
+    isAiConfigured &&
+    aiBaseUrlInput.trim() !== settings.aiBaseUrl.trim();
+
+  const clearPendingAiSave = () => {
+    if (aiSaveTimerRef.current !== null) {
+      window.clearTimeout(aiSaveTimerRef.current);
+      aiSaveTimerRef.current = null;
+    }
+  };
+
+  const handleAiProviderChange = (provider: AiProvider) => {
+    if (testingAi || provider === settings.aiProvider) return;
+    aiTestGenRef.current += 1;
+    clearPendingAiSave();
+    setAiError(null);
+    setAiSuccess(null);
+    const nextPreset = AI_PROVIDER_PRESETS[provider];
+    const nextModel = nextPreset.defaultModel;
+    setAiModelInput(nextModel);
+    // Clear the previous provider's key and pause AI until the new provider is tested,
+    // preventing credentials from one provider from ever being sent to another.
+    setAiApiKeyInput('');
+    void persistPartial(
+      { aiProvider: provider, aiModel: nextModel, aiApiKey: '', aiEnabled: false },
+      `${nextPreset.label} selected — enter a key to connect`
+    );
+  };
+
+  const handleAiModelChange = (nextModel: string) => {
+    setAiModelInput(nextModel);
+    setAiError(null);
+    setAiSuccess(null);
+    clearPendingAiSave();
+    aiSaveTimerRef.current = window.setTimeout(() => {
+      aiSaveTimerRef.current = null;
+      void persistPartial({ aiModel: nextModel.trim() }, 'AI model saved');
+    }, 350);
+  };
+
+  const handleAiBaseUrlChange = (nextUrl: string) => {
+    // Do not auto-save custom base URL while an API key is configured — persist only after
+    // Test & Save requests host permission and verifies the new endpoint, so an existing key
+    // is never sent to a newly typed host unexpectedly.
+    setAiBaseUrlInput(nextUrl);
+    setAiError(null);
+    setAiSuccess(null);
+  };
+
+  const handleTestAndSaveAi = async (e: React.FormEvent) => {
+    e.preventDefault();
+    clearPendingAiSave();
+    setAiError(null);
+    setAiSuccess(null);
+
+    const providerAtStart = settings.aiProvider;
+    const presetAtStart = AI_PROVIDER_PRESETS[providerAtStart];
+
+    const trimmedKey = aiApiKeyInput.trim();
+    if (!trimmedKey) {
+      setAiError('Please enter an API key first.');
+      return;
+    }
+
+    const trimmedModel = aiModelInput.trim() || presetAtStart.defaultModel;
+    if (!trimmedModel) {
+      setAiError('Please enter a model ID.');
+      return;
+    }
+
+    const trimmedBaseUrl = aiBaseUrlInput.trim();
+    let originPattern: string;
+    try {
+      originPattern = getAiOriginPattern(providerAtStart, trimmedBaseUrl);
+    } catch (err: unknown) {
+      setAiError(err instanceof Error ? err.message : 'Invalid custom base URL.');
+      return;
+    }
+
+    const gen = ++aiTestGenRef.current;
+    setTestingAi(true);
+    try {
+      // Request minimal MV3 optional host permission for the selected provider origin.
+      if (typeof chrome !== 'undefined' && chrome.permissions?.request) {
+        const granted = await chrome.permissions.request({ origins: [originPattern] });
+        if (aiTestGenRef.current !== gen) return;
+        if (!granted) {
+          setAiError(
+            `Browser permission for ${originPattern} was declined. Calque needs host access to contact ${presetAtStart.label}.`
+          );
+          return;
+        }
+      }
+
+      const verifyRes = await sendRuntimeMessage({
+        type: 'VERIFY_AI_CONFIG',
+        provider: providerAtStart,
+        apiKey: trimmedKey,
+        model: trimmedModel,
+        ...(providerAtStart === 'custom' ? { baseUrl: trimmedBaseUrl } : {}),
+      });
+      if (aiTestGenRef.current !== gen) return;
+
+      if (!verifyRes.ok) {
+        setAiError(verifyRes.error);
+        return;
+      }
+
+      const saved = await persistPartial(
+        {
+          aiEnabled: true,
+          aiProvider: providerAtStart,
+          aiApiKey: trimmedKey,
+          aiModel: trimmedModel,
+          ...(providerAtStart === 'custom' ? { aiBaseUrl: trimmedBaseUrl } : {}),
+        },
+        'AI connected'
+      );
+      if (aiTestGenRef.current !== gen) return;
+      setAiApiKeyInput(saved.aiApiKey);
+      setAiModelInput(saved.aiModel);
+      setAiBaseUrlInput(saved.aiBaseUrl);
+      const latencyLabel =
+        typeof verifyRes.latencyMs === 'number' ? ` (${verifyRes.latencyMs}ms)` : '';
+      setAiSuccess(
+        `Connected to ${presetAtStart.label} · ${verifyRes.model ?? trimmedModel}${latencyLabel}`
+      );
+    } catch (err: unknown) {
+      if (aiTestGenRef.current !== gen) return;
+      setAiError(err instanceof Error ? err.message : 'Failed to test AI configuration.');
+    } finally {
+      if (aiTestGenRef.current === gen) {
+        setTestingAi(false);
+      }
+    }
+  };
+
+  const handleRemoveAiKey = async () => {
+    if (testingAi) return;
+    aiTestGenRef.current += 1;
+    clearPendingAiSave();
+    setAiError(null);
+    setAiSuccess(null);
+    setAiApiKeyInput('');
+    await persistPartial({ aiApiKey: '', aiEnabled: false }, 'AI key removed');
+  };
 
   return (
     <MotionConfig reducedMotion="user">
@@ -1988,7 +2165,255 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
               </div>
             </section>
 
-            {/* Section 4: Behavior */}
+            {/* Section 4: Optional BYOK AI */}
+            <section id="section-ai" className="settings-section">
+              <div className="settings-section-head">
+                <div className="settings-section-heading">
+                  <h2 className="settings-section-title">AI (Optional · BYOK)</h2>
+                  <p className="settings-section-desc">
+                    Bring your own API key to unlock explicit, click-only AI helpers: polish draft
+                    pins, generate a PR Review Guide in Diff Lens, and draft batch review summaries.
+                    Off by default.
+                  </p>
+                </div>
+              </div>
+
+              <div className="settings-group">
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Enable AI actions</div>
+                    <div className="settings-row-desc">
+                      Show opt-in AI buttons in the pin composer, Diff Lens, and review batch sheet.
+                      {!isAiConfigured && ' Add and test an API key below to activate.'}
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
+                    <button
+                      type="button"
+                      role="switch"
+                      className="switch"
+                      aria-checked={settings.aiEnabled && isAiConfigured}
+                      disabled={!isAiConfigured}
+                      aria-label="Enable AI actions"
+                      onClick={() =>
+                        void persistPartial(
+                          { aiEnabled: !settings.aiEnabled },
+                          !settings.aiEnabled ? 'AI enabled' : 'AI disabled'
+                        )
+                      }
+                    />
+                  </div>
+                </div>
+
+                <div className="settings-row">
+                  <div className="settings-row-info">
+                    <div className="settings-row-title">Provider</div>
+                    <div className="settings-row-desc">
+                      Requests go directly from your browser to your selected provider.
+                    </div>
+                  </div>
+                  <div className="settings-row-control">
+                    <div className="segmented" role="group" aria-label="AI provider">
+                      {AI_PROVIDERS.map((providerId) => {
+                        const preset = AI_PROVIDER_PRESETS[providerId];
+                        const isActive = settings.aiProvider === providerId;
+                        return (
+                          <button
+                            key={providerId}
+                            type="button"
+                            className={isActive ? 'active' : ''}
+                            aria-pressed={isActive}
+                            disabled={testingAi}
+                            onClick={() => handleAiProviderChange(providerId)}
+                          >
+                            {isActive && (
+                              <motion.span
+                                layoutId="options-ai-provider-pill"
+                                layoutDependency={settings.aiProvider}
+                                className="segmented-pill"
+                                style={{ borderRadius: 6 }}
+                                transition={PILL_SPRING}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span className="segmented-label">{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {settings.aiProvider === 'custom' && (
+                  <div className="settings-row">
+                    <div className="settings-row-info">
+                      <label htmlFor="ai-baseurl-input" className="settings-row-title">
+                        OpenAI-compatible Base URL
+                      </label>
+                      <div className="settings-row-desc">
+                        HTTPS endpoint serving <span className="inline-code">/chat/completions</span>{' '}
+                        (e.g. an internal gateway).
+                        {hasUnsavedAiBaseUrl && (
+                          <>
+                            {' '}
+                            <strong>Click Test &amp; Save below to apply the new endpoint.</strong>
+                          </>
+                        )}
+                      </div>
+                    </div>
+                    <div className="settings-row-control" style={{ width: 280 }}>
+                      <input
+                        id="ai-baseurl-input"
+                        type="url"
+                        className="text-input mono"
+                        placeholder="https://llm.internal.example.com/v1"
+                        value={aiBaseUrlInput}
+                        disabled={testingAi}
+                        onChange={(e) => handleAiBaseUrlChange(e.target.value)}
+                        autoComplete="off"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="settings-block">
+                  <label htmlFor="ai-model-input" className="field-label">
+                    Model ID
+                  </label>
+                  <input
+                    id="ai-model-input"
+                    type="text"
+                    className="text-input mono"
+                    placeholder={aiPreset.defaultModel || 'e.g. claude-opus-5-5'}
+                    value={aiModelInput}
+                    disabled={testingAi}
+                    onChange={(e) => handleAiModelChange(e.target.value)}
+                    autoComplete="off"
+                  />
+                  {aiPreset.modelSuggestions.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 6,
+                        marginTop: 8,
+                      }}
+                    >
+                      {aiPreset.modelSuggestions.map((suggested) => {
+                        const selected = aiModelInput.trim() === suggested;
+                        return (
+                          <button
+                            key={suggested}
+                            type="button"
+                            className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-secondary'}`}
+                            disabled={testingAi}
+                            onClick={() => handleAiModelChange(suggested)}
+                          >
+                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
+                              {suggested}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                <div className="settings-block">
+                  <form onSubmit={(e) => void handleTestAndSaveAi(e)}>
+                    <label htmlFor="ai-apikey-input" className="field-label">
+                      {aiPreset.label} API key
+                    </label>
+                    <div className="input-group">
+                      <div className="input-wrap">
+                        <input
+                          id="ai-apikey-input"
+                          type={showAiKey ? 'text' : 'password'}
+                          className="text-input mono with-icon-right"
+                          placeholder={aiPreset.apiKeyPlaceholder}
+                          value={aiApiKeyInput}
+                          onChange={(e) => {
+                            setAiApiKeyInput(e.target.value);
+                            setAiError(null);
+                            setAiSuccess(null);
+                          }}
+                          autoComplete="off"
+                        />
+                        <button
+                          type="button"
+                          className="icon-toggle-btn"
+                          onClick={() => setShowAiKey((prev) => !prev)}
+                          aria-label={showAiKey ? 'Hide AI API key' : 'Show AI API key'}
+                          title={showAiKey ? 'Hide AI API key' : 'Show AI API key'}
+                        >
+                          {showAiKey ? <EyeOff size={14} /> : <Eye size={14} />}
+                        </button>
+                      </div>
+
+                      <button
+                        type="submit"
+                        className="btn btn-primary"
+                        disabled={testingAi || !aiApiKeyInput.trim()}
+                      >
+                        <Sparkles size={13} className={testingAi ? 'spin' : undefined} />
+                        <span>{testingAi ? 'Testing...' : 'Test & Save'}</span>
+                      </button>
+
+                      {isAiConfigured && (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-icon"
+                          disabled={testingAi}
+                          onClick={() => void handleRemoveAiKey()}
+                          aria-label="Remove AI API key"
+                          title="Remove API key and disable AI"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
+                    </div>
+                    <div className="field-hint">
+                      Stored locally in <span className="inline-code">chrome.storage.local</span>{' '}
+                      only (never exposed to page scripts). Only the active pin&apos;s DOM context or
+                      PR diff snippets are sent when you click an AI button.
+                    </div>
+                  </form>
+
+                  <AnimatePresence initial={false}>
+                    {aiError && (
+                      <motion.div
+                        key="ai-error"
+                        className="alert alert-error"
+                        role="alert"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                        <span>{aiError}</span>
+                      </motion.div>
+                    )}
+                    {aiSuccess && (
+                      <motion.div
+                        key="ai-success"
+                        className="alert alert-success"
+                        role="status"
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        transition={{ duration: 0.16, ease: EASE_OUT }}
+                      >
+                        <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                        <span>{aiSuccess}</span>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </section>
+
+            {/* Section 5: Behavior */}
             <section id="section-behavior" className="settings-section">
               <div className="settings-section-head">
                 <div className="settings-section-heading">

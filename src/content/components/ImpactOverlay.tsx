@@ -2,15 +2,18 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertCircle,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   ExternalLink,
   FileCode2,
   GitCompareArrows,
+  Loader2,
   MapPinPlus,
   RefreshCw,
   Route,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { matchesImpactedRoute } from '../../shared/diff-analyzer';
@@ -20,6 +23,8 @@ import type {
   PrChangedFile,
   PrImpactSummary,
   PrRef,
+  PrReviewGuide,
+  PrReviewGuideFocus,
 } from '../../shared/types';
 import type { MatchedImpactElement } from '../impact';
 
@@ -30,6 +35,11 @@ export interface ImpactOverlayProps {
   summary: PrImpactSummary | null;
   matches: MatchedImpactElement[];
   currentRoute: string;
+  aiEnabled?: boolean;
+  reviewGuide?: PrReviewGuide | null;
+  reviewGuideLoading?: boolean;
+  reviewGuideError?: string;
+  onGenerateReviewGuide?: (force?: boolean) => void;
   onClose: () => void;
   onRefresh: () => void;
   onNavigateRoute: (route: string) => void;
@@ -228,6 +238,14 @@ function computeDiffPopoverCoords(
   };
 }
 
+const GUIDE_FOCUS_LABELS: Record<PrReviewGuideFocus, string> = {
+  design: 'Design',
+  motion: 'Motion',
+  copy: 'Copy',
+  interaction: 'Flow',
+  a11y: 'A11y',
+};
+
 export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
   ({
     active,
@@ -236,6 +254,11 @@ export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
     summary,
     matches,
     currentRoute,
+    aiEnabled,
+    reviewGuide,
+    reviewGuideLoading,
+    reviewGuideError,
+    onGenerateReviewGuide,
     onClose,
     onRefresh,
     onNavigateRoute,
@@ -243,6 +266,7 @@ export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
   }) => {
     const [collapsed, setCollapsed] = useState(false);
     const [unmappedOpen, setUnmappedOpen] = useState(false);
+    const [checkedGuideIds, setCheckedGuideIds] = useState<Set<string>>(() => new Set());
     const [selectedMatchId, setSelectedMatchId] = useState<string | null>(null);
     const [hoveredMatchId, setHoveredMatchId] = useState<string | null>(null);
     const hoverCloseTimerRef = useRef<number | null>(null);
@@ -337,6 +361,39 @@ export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
     const handleSelectMatchFromPill = useCallback((match: MatchedImpactElement) => {
       setSelectedMatchId((prev) => (prev === match.id ? null : match.id));
     }, []);
+
+    const toggleGuideItem = useCallback((id: string) => {
+      setCheckedGuideIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      });
+    }, []);
+
+    // Reset checklist state when a new guide is generated
+    const guideGeneratedAt = reviewGuide?.generatedAt;
+    useEffect(() => {
+      setCheckedGuideIds(new Set());
+    }, [guideGeneratedAt]);
+
+    const focusMatchByFilename = useCallback(
+      (filename: string) => {
+        const found = matches.find((m) => m.file.filename === filename);
+        if (!found) return;
+        setSelectedMatchId(found.id);
+        try {
+          found.element.scrollIntoView({
+            behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+            block: 'center',
+            inline: 'nearest',
+          });
+        } catch {
+          // Ignore scroll failures on detached elements
+        }
+      },
+      [matches]
+    );
 
     const unmappedFiles = useMemo(() => {
       if (!summary) return [];
@@ -722,6 +779,164 @@ export const ImpactOverlay: React.FC<ImpactOverlayProps> = React.memo(
                         <div className="pinpr-impact-truncation-note">
                           Showing first {summary.files.length} changed files in this PR.
                         </div>
+                      )}
+
+                      {/* Optional BYOK AI Review Guide */}
+                      {aiEnabled && onGenerateReviewGuide && (
+                        <section className="pinpr-impact-section pinpr-guide-section">
+                          <div className="pinpr-impact-section-title">
+                            <span className="pinpr-impact-section-label">
+                              <Sparkles size={11} />
+                              <span>Review Guide</span>
+                            </span>
+                            {reviewGuide && (
+                              <button
+                                type="button"
+                                className="pinpr-icon-btn"
+                                disabled={reviewGuideLoading}
+                                onClick={() => onGenerateReviewGuide(true)}
+                                title="Regenerate review guide"
+                                aria-label="Regenerate review guide"
+                              >
+                                <RefreshCw
+                                  size={11}
+                                  className={reviewGuideLoading ? 'pinpr-spin' : ''}
+                                />
+                              </button>
+                            )}
+                          </div>
+
+                          {!reviewGuide && !reviewGuideLoading && !reviewGuideError && (
+                            <button
+                              type="button"
+                              className="pinpr-guide-generate-btn"
+                              onClick={() => onGenerateReviewGuide(false)}
+                            >
+                              <Sparkles size={12} />
+                              <span>Generate review guide</span>
+                            </button>
+                          )}
+
+                          {reviewGuideLoading && (
+                            <div className="pinpr-guide-loading" aria-busy="true">
+                              <Loader2 size={12} className="pinpr-spin" />
+                              <span>Summarizing visual changes…</span>
+                            </div>
+                          )}
+
+                          {reviewGuideError && !reviewGuideLoading && (
+                            <div className="pinpr-guide-error" role="alert">
+                              <span>{reviewGuideError}</span>
+                              <button
+                                type="button"
+                                className="pinpr-ai-chip"
+                                onClick={() => onGenerateReviewGuide(true)}
+                              >
+                                Retry
+                              </button>
+                            </div>
+                          )}
+
+                          {reviewGuide && !reviewGuideLoading && (
+                            <div className="pinpr-guide-body">
+                              <p className="pinpr-guide-summary">{reviewGuide.summary}</p>
+                              {reviewGuide.items.length > 0 && (
+                                <ul className="pinpr-guide-list">
+                                  {reviewGuide.items.map((item) => {
+                                    const checked = checkedGuideIds.has(item.id);
+                                    const routeInfo = item.route
+                                      ? summary.routes.find((r) => r.route === item.route)
+                                      : undefined;
+                                    const isCurrentRoute = item.route
+                                      ? matchesImpactedRoute(currentRoute, item.route)
+                                      : false;
+                                    const canJumpRoute = Boolean(
+                                      item.route && !routeInfo?.isDynamic && !isCurrentRoute
+                                    );
+                                    const hasPageMatch = Boolean(
+                                      item.filename &&
+                                        matches.some((m) => m.file.filename === item.filename)
+                                    );
+
+                                    return (
+                                      <li
+                                        key={item.id}
+                                        className={`pinpr-guide-item${
+                                          checked ? ' pinpr-guide-item--checked' : ''
+                                        }`}
+                                      >
+                                        <button
+                                          type="button"
+                                          className="pinpr-guide-check"
+                                          role="checkbox"
+                                          aria-checked={checked}
+                                          aria-label={`Mark "${item.title}" as checked`}
+                                          onClick={() => toggleGuideItem(item.id)}
+                                        >
+                                          {checked && <Check size={9} strokeWidth={3} />}
+                                        </button>
+                                        <div className="pinpr-guide-item-content">
+                                          <div className="pinpr-guide-item-top">
+                                            <span className="pinpr-guide-item-title">
+                                              {item.title}
+                                            </span>
+                                            <span
+                                              className={`pinpr-guide-focus pinpr-guide-focus--${item.focus}`}
+                                            >
+                                              {GUIDE_FOCUS_LABELS[item.focus]}
+                                            </span>
+                                          </div>
+                                          <div className="pinpr-guide-item-detail">
+                                            {item.detail}
+                                          </div>
+                                          {(item.route || hasPageMatch) && (
+                                            <div className="pinpr-guide-item-links">
+                                              {item.route && (
+                                                <button
+                                                  type="button"
+                                                  className="pinpr-guide-link-chip"
+                                                  disabled={!canJumpRoute}
+                                                  onClick={() => {
+                                                    if (canJumpRoute && item.route) {
+                                                      onNavigateRoute(item.route);
+                                                    }
+                                                  }}
+                                                  title={
+                                                    isCurrentRoute
+                                                      ? `${item.route} (current route)`
+                                                      : canJumpRoute
+                                                        ? `Navigate to ${item.route}`
+                                                        : item.route
+                                                  }
+                                                >
+                                                  <Route size={10} />
+                                                  <span>{item.route}</span>
+                                                </button>
+                                              )}
+                                              {hasPageMatch && item.filename && (
+                                                <button
+                                                  type="button"
+                                                  className="pinpr-guide-link-chip pinpr-guide-link-chip--focus"
+                                                  onClick={() =>
+                                                    focusMatchByFilename(item.filename!)
+                                                  }
+                                                  title={`Highlight ${item.filename} on this page`}
+                                                >
+                                                  <FileCode2 size={10} />
+                                                  <span>{getFileBasename(item.filename)}</span>
+                                                </button>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              )}
+                            </div>
+                          )}
+                        </section>
                       )}
 
                       {/* Impacted Routes */}

@@ -23,6 +23,8 @@ import { getDemoPins, getSettings, saveDemoPins, saveSettings } from '../../shar
 import {
   DEFAULT_SETTINGS,
   type ActionStep,
+  type AiDraftBatchSummaryResult,
+  type AiPolishPinResult,
   type AnchorDrawing,
   type DebugSourceInfo,
   type DrawShapeKind,
@@ -31,12 +33,14 @@ import {
   type ExtensionSettings,
   type LinearIssueLink,
   type MotionClip,
+  type PinCategory,
   type PinContext,
   type PinReply,
   type PinStatus,
   type PinThread,
   type PrImpactSummary,
   type PrRef,
+  type PrReviewGuide,
   type ReviewSubmissionMode,
   type RuntimeMessage,
   type SubmitReviewBatchResult,
@@ -793,6 +797,10 @@ const AppInner: React.FC<AppProps> = ({
   const [impactMatches, setImpactMatches] = useState<MatchedImpactElement[]>([]);
   const [impactLoading, setImpactLoading] = useState(false);
   const [impactError, setImpactError] = useState<string | undefined>(undefined);
+  const [reviewGuide, setReviewGuide] = useState<PrReviewGuide | null>(null);
+  const [reviewGuideLoading, setReviewGuideLoading] = useState(false);
+  const [reviewGuideError, setReviewGuideError] = useState<string | undefined>(undefined);
+  const reviewGuideSeqRef = useRef(0);
   const impactPrKeyRef = useRef<string | null>(null);
   const impactSummaryRef = useRef<PrImpactSummary | null>(null);
   impactSummaryRef.current = impactSummary;
@@ -1096,8 +1104,15 @@ const AppInner: React.FC<AppProps> = ({
       }
     };
     void load();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void load();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       cancelled = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [standalone]);
 
@@ -1869,9 +1884,13 @@ const AppInner: React.FC<AppProps> = ({
     const nextKey = pr ? prKey(pr) : null;
     if (impactPrKeyRef.current !== null && impactPrKeyRef.current !== nextKey) {
       impactPrKeyRef.current = null;
+      reviewGuideSeqRef.current += 1;
       setImpactSummary(null);
       setImpactMatches([]);
       setImpactError(undefined);
+      setReviewGuide(null);
+      setReviewGuideError(undefined);
+      setReviewGuideLoading(false);
     }
   }, [pr]);
 
@@ -1924,6 +1943,12 @@ const AppInner: React.FC<AppProps> = ({
         impactPrKeyRef.current = key;
         setImpactSummary(res.impact);
         setImpactError(undefined);
+        if (force) {
+          reviewGuideSeqRef.current += 1;
+          setReviewGuide(null);
+          setReviewGuideError(undefined);
+          setReviewGuideLoading(false);
+        }
       } else {
         setImpactError(res.ok ? 'Empty PR impact response.' : res.error);
       }
@@ -4282,6 +4307,96 @@ const AppInner: React.FC<AppProps> = ({
     void handleToggleDemoPersona();
   }, [handleToggleDemoPersona]);
 
+  // Optional BYOK AI capability & handlers
+  const aiEnabled =
+    !standalone &&
+    Boolean(settings.aiEnabled && (settings.hasAiApiKey || settings.aiApiKey.trim()));
+
+  const handlePolishDraftPin = useCallback(
+    async (input: {
+      draftBody: string;
+      currentCategory: PinCategory;
+      replayStepLabels?: string[];
+      motionClip?: MotionClip | null;
+    }): Promise<AiPolishPinResult> => {
+      if (!draftPin) {
+        throw new Error('No active draft pin.');
+      }
+      const res = await sendRuntimeMessage<{ result: AiPolishPinResult }>({
+        type: 'AI_POLISH_PIN',
+        draftBody: input.draftBody,
+        currentCategory: input.currentCategory,
+        anchor: draftPin.anchor,
+        context: draftPin.context,
+        ...(input.motionClip
+          ? {
+              motionClip: {
+                durationMs: input.motionClip.durationMs,
+                avgFps: input.motionClip.avgFps,
+                minFps: input.motionClip.minFps,
+                droppedFrames: input.motionClip.droppedFrames,
+                maxFrameMs: input.motionClip.maxFrameMs,
+              },
+            }
+          : {}),
+        ...(input.replayStepLabels && input.replayStepLabels.length > 0
+          ? { replayStepLabels: input.replayStepLabels }
+          : {}),
+      });
+      if (!res.ok || !res.result) {
+        throw new Error(res.ok ? 'Empty AI response.' : res.error);
+      }
+      return res.result;
+    },
+    [draftPin]
+  );
+
+  const handleGenerateReviewGuide = useCallback(
+    (force = false) => {
+      const targetPr = pr ?? (standalone ? DEFAULT_DEMO_PR : null);
+      const summary = impactSummaryRef.current;
+      if (!targetPr || !summary) return;
+
+      reviewGuideSeqRef.current += 1;
+      const seq = reviewGuideSeqRef.current;
+      setReviewGuideLoading(true);
+      setReviewGuideError(undefined);
+
+      void sendRuntimeMessage<{ guide: PrReviewGuide }>({
+        type: 'AI_GENERATE_REVIEW_GUIDE',
+        pr: targetPr,
+        impact: summary,
+        ...(force ? { force: true } : {}),
+      }).then((res) => {
+        if (reviewGuideSeqRef.current !== seq) return;
+        setReviewGuideLoading(false);
+        if (res.ok && res.guide) {
+          setReviewGuide(res.guide);
+          setReviewGuideError(undefined);
+        } else {
+          setReviewGuideError(res.ok ? 'Empty review guide response.' : res.error);
+        }
+      });
+    },
+    [pr, standalone]
+  );
+
+  const handleDraftBatchSummary = useCallback(async (): Promise<string> => {
+    const targetPr = pr ?? (standalone ? DEFAULT_DEMO_PR : null);
+    if (!targetPr || pendingPins.length === 0) {
+      throw new Error('No pending pins to summarize.');
+    }
+    const res = await sendRuntimeMessage<{ result: AiDraftBatchSummaryResult }>({
+      type: 'AI_DRAFT_BATCH_SUMMARY',
+      pr: targetPr,
+      pendingPins,
+    });
+    if (!res.ok || !res.result) {
+      throw new Error(res.ok ? 'Empty AI summary response.' : res.error);
+    }
+    return res.result.summaryNote;
+  }, [pr, standalone, pendingPins]);
+
   return (
     <MotionConfig reducedMotion="user">
       <div className="pinpr-root" data-pinpr-ui="true">
@@ -4329,6 +4444,11 @@ const AppInner: React.FC<AppProps> = ({
           summary={impactSummary}
           matches={impactMatches}
           currentRoute={currentRoute}
+          aiEnabled={aiEnabled}
+          reviewGuide={reviewGuide}
+          reviewGuideLoading={reviewGuideLoading}
+          reviewGuideError={reviewGuideError}
+          onGenerateReviewGuide={handleGenerateReviewGuide}
           onClose={handleCloseImpact}
           onRefresh={handleRefreshImpact}
           onNavigateRoute={handleNavigateImpactRoute}
@@ -4351,6 +4471,8 @@ const AppInner: React.FC<AppProps> = ({
               ideScheme={settings.ideScheme}
               reviewMode={settings.reviewMode ?? 'batch'}
               pendingCount={pendingPins.length}
+              aiEnabled={aiEnabled}
+              onPolishDraft={handlePolishDraftPin}
               onUpdateDraftDrawing={handleUpdateDraftDrawing}
               onPreviewMoveDraftPin={handlePreviewMoveDraftPin}
               onMoveDraftPin={handleMoveDraftPin}
@@ -4644,6 +4766,8 @@ const AppInner: React.FC<AppProps> = ({
           reviewPopoverOpen={reviewPopoverOpen}
           reviewError={reviewError}
           reviewItemErrors={reviewItemErrors}
+          aiEnabled={aiEnabled}
+          onDraftSummaryNote={handleDraftBatchSummary}
           onDismissReviewError={handleDismissReviewError}
           onToggleReviewPopover={handleToggleReviewPopover}
           onSubmitReview={handleSubmitReviewClick}

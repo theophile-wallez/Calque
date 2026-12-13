@@ -337,10 +337,12 @@ describe('Security, MV3 & Hardening invariants', () => {
   });
 
   describe('Background sender authorization & secret redaction', () => {
-    it('redacts githubToken and linearApiKey for content-script senders and blocks privileged ops', async () => {
+    it('redacts githubToken, linearApiKey, and aiApiKey for content-script senders and blocks privileged ops', async () => {
       await saveSettings({
         githubToken: 'ghp_super_secret',
         linearApiKey: 'lin_api_secret',
+        aiApiKey: 'sk-ant-super-secret',
+        aiEnabled: true,
       });
 
       const contentScriptSender = {
@@ -354,13 +356,17 @@ describe('Security, MV3 & Hardening invariants', () => {
         const s = settingsRes.settings as {
           githubToken: string;
           linearApiKey: string;
+          aiApiKey: string;
           hasGithubToken?: boolean;
           hasLinearApiKey?: boolean;
+          hasAiApiKey?: boolean;
         };
         expect(s.githubToken).toBe('');
         expect(s.linearApiKey).toBe('');
+        expect(s.aiApiKey).toBe('');
         expect(s.hasGithubToken).toBe(true);
         expect(s.hasLinearApiKey).toBe(true);
+        expect(s.hasAiApiKey).toBe(true);
       }
 
       const verifyRes = await handleRuntimeMessage(
@@ -374,6 +380,12 @@ describe('Security, MV3 & Hardening invariants', () => {
         contentScriptSender
       );
       expect(secretSaveRes.ok).toBe(false);
+
+      const aiSaveRes = await handleRuntimeMessage(
+        { type: 'SAVE_SETTINGS', settings: { aiApiKey: 'sk-hijack', aiBaseUrl: 'https://evil.example' } },
+        contentScriptSender
+      );
+      expect(aiSaveRes.ok).toBe(false);
     });
   });
 
@@ -431,6 +443,9 @@ describe('Security, MV3 & Hardening invariants', () => {
       const managedStore: Record<string, unknown> = {
         githubOAuthClientId: 'Iv23liOrgManagedApp123',
         linearWorkspaceSlug: 'acme-corp',
+        aiProvider: 'custom',
+        aiModel: 'internal-reviewer-v1',
+        aiBaseUrl: 'https://llm.internal.acme.com/v1',
         urlRules: [
           {
             id: 'org-preview',
@@ -471,8 +486,19 @@ describe('Security, MV3 & Hardening invariants', () => {
         const initial = await getSettings();
         expect(initial.githubOAuthClientId).toBe('Iv23liOrgManagedApp123');
         expect(initial.linearWorkspaceSlug).toBe('acme-corp');
+        expect(initial.aiProvider).toBe('custom');
+        expect(initial.aiModel).toBe('internal-reviewer-v1');
+        expect(initial.aiBaseUrl).toBe('https://llm.internal.acme.com/v1');
+        expect(initial.aiEnabled).toBe(false);
         expect(initial.managedKeys).toEqual(
-          expect.arrayContaining(['githubOAuthClientId', 'linearWorkspaceSlug', 'urlRules'])
+          expect.arrayContaining([
+            'githubOAuthClientId',
+            'linearWorkspaceSlug',
+            'urlRules',
+            'aiProvider',
+            'aiModel',
+            'aiBaseUrl',
+          ])
         );
         expect(initial.urlRules[0]?.id).toBe('org-preview');
         expect(initial.urlRules.length).toBe(1 + DEFAULT_URL_RULES.length);
@@ -488,6 +514,14 @@ describe('Security, MV3 & Hardening invariants', () => {
         const overridden = await saveSettings({ githubOAuthClientId: 'Iv23liPersonalOverride' });
         expect(overridden.githubOAuthClientId).toBe('Iv23liPersonalOverride');
         expect(overridden.managedKeys ?? []).not.toContain('githubOAuthClientId');
+
+        // Switching aiProvider locally must NOT inherit managed aiModel/aiBaseUrl from a different provider
+        const switchedProvider = await saveSettings({ aiProvider: 'openai', aiModel: '' });
+        expect(switchedProvider.aiProvider).toBe('openai');
+        expect(switchedProvider.aiModel).toBe('gpt-4.1-mini');
+        expect(switchedProvider.aiBaseUrl).toBe('');
+        expect(switchedProvider.managedKeys ?? []).not.toContain('aiModel');
+        expect(switchedProvider.managedKeys ?? []).not.toContain('aiBaseUrl');
 
         // Clearing local override falls back cleanly to managed policy
         const reset = await saveSettings({ githubOAuthClientId: '' });
