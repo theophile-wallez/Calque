@@ -658,8 +658,8 @@ export const DEFAULT_SETTINGS: ExtensionSettings = {
   autoActivate: true,
   reviewMode: 'batch',
   aiEnabled: false,
-  aiProvider: 'anthropic',
+  aiProvider: 'mistral',
   aiApiKey: '',
-  aiModel: AI_PROVIDER_PRESETS.anthropic.defaultModel,
+  aiModel: AI_PROVIDER_PRESETS.mistral.defaultModel,
   aiBaseUrl: '',
 };

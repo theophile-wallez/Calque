@@ -5,6 +5,8 @@ export interface BrandIconProps {
   size?: number;
   className?: string;
   style?: React.CSSProperties;
+  /** Render the provider's official brand colors instead of monochrome `currentColor`. */
+  colored?: boolean;
   /** Accepted for drop-in compatibility with Lucide icon component slots. */
   strokeWidth?: number;
 }
@@ -45,14 +47,19 @@ export const LinearIcon: React.FC<BrandIconProps> = ({ size = 14, className, sty
 );
 
 /**
- * Official Anthropic geometric "A\" mark rendered with `currentColor`.
+ * Official Anthropic geometric "A\" mark (`currentColor`, or terracotta `#D97757` when `colored`).
  */
-export const AnthropicIcon: React.FC<BrandIconProps> = ({ size = 14, className, style }) => (
+export const AnthropicIcon: React.FC<BrandIconProps> = ({
+  size = 14,
+  className,
+  style,
+  colored = false,
+}) => (
   <svg
     width={size}
     height={size}
     viewBox="0 0 24 24"
-    fill="currentColor"
+    fill={colored ? '#D97757' : 'currentColor'}
     aria-hidden="true"
     className={className}
     style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle', ...style }}
@@ -62,40 +69,50 @@ export const AnthropicIcon: React.FC<BrandIconProps> = ({ size = 14, className, 
 );
 
 /**
- * Official Mistral pixel-grid "M" mark rendered with `currentColor`.
+ * Official Mistral pixel-grid "M" mark (`currentColor`, or the 5-stripe yellow-to-red palette when `colored`).
  */
-export const MistralIcon: React.FC<BrandIconProps> = ({ size = 14, className, style }) => (
+export const MistralIcon: React.FC<BrandIconProps> = ({
+  size = 14,
+  className,
+  style,
+  colored = false,
+}) => (
   <svg
     width={size}
     height={size}
     viewBox="0 0 24 24"
-    fill="currentColor"
+    fill={colored ? undefined : 'currentColor'}
     aria-hidden="true"
     className={className}
     style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle', ...style }}
   >
-    <rect x="4.5" y="4.5" width="3" height="3" />
-    <rect x="16.5" y="4.5" width="3" height="3" />
-    <rect x="4.5" y="7.5" width="6" height="3" />
-    <rect x="13.5" y="7.5" width="6" height="3" />
-    <rect x="4.5" y="10.5" width="15" height="3" />
-    <rect x="4.5" y="13.5" width="3" height="3" />
-    <rect x="10.5" y="13.5" width="3" height="3" />
-    <rect x="16.5" y="13.5" width="3" height="3" />
-    <rect x="1.5" y="16.5" width="9" height="3" />
-    <rect x="13.5" y="16.5" width="9" height="3" />
+    <rect x="4.5" y="4.5" width="3" height="3" fill={colored ? '#FFD800' : undefined} />
+    <rect x="16.5" y="4.5" width="3" height="3" fill={colored ? '#FFD800' : undefined} />
+    <rect x="4.5" y="7.5" width="6" height="3" fill={colored ? '#FFAF00' : undefined} />
+    <rect x="13.5" y="7.5" width="6" height="3" fill={colored ? '#FFAF00' : undefined} />
+    <rect x="4.5" y="10.5" width="15" height="3" fill={colored ? '#FF8205' : undefined} />
+    <rect x="4.5" y="13.5" width="3" height="3" fill={colored ? '#FA500F' : undefined} />
+    <rect x="10.5" y="13.5" width="3" height="3" fill={colored ? '#FA500F' : undefined} />
+    <rect x="16.5" y="13.5" width="3" height="3" fill={colored ? '#FA500F' : undefined} />
+    <rect x="1.5" y="16.5" width="9" height="3" fill={colored ? '#E10500' : undefined} />
+    <rect x="13.5" y="16.5" width="9" height="3" fill={colored ? '#E10500' : undefined} />
   </svg>
 );
 
 /**
- * Official OpenAI hexagonal blossom mark rendered with `currentColor`.
+ * Official OpenAI hexagonal blossom mark (`currentColor`, or emerald `#10A37F` when `colored`).
  */
-export const OpenAiIcon: React.FC<BrandIconProps> = ({ size = 14, className, style }) => (
+export const OpenAiIcon: React.FC<BrandIconProps> = ({
+  size = 14,
+  className,
+  style,
+  colored = false,
+}) => (
   <svg
     width={size}
     height={size}
     viewBox="0 0 24 24"
-    fill="currentColor"
+    fill={colored ? '#10A37F' : 'currentColor'}
     aria-hidden="true"
     className={className}
     style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle', ...style }}
@@ -105,28 +122,36 @@ export const OpenAiIcon: React.FC<BrandIconProps> = ({ size = 14, className, sty
 );
 
 /**
- * Clean endpoint/server mark for custom OpenAI-compatible gateways.
+ * Clean endpoint/server mark for custom OpenAI-compatible gateways (`#38BDF8` when `colored`).
  */
-export const CustomProviderIcon: React.FC<BrandIconProps> = ({ size = 14, className, style }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    strokeWidth="2"
-    strokeLinecap="round"
-    strokeLinejoin="round"
-    aria-hidden="true"
-    className={className}
-    style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle', ...style }}
-  >
-    <rect x="3" y="4" width="18" height="7" rx="2" />
-    <rect x="3" y="13" width="18" height="7" rx="2" />
-    <circle cx="7" cy="7.5" r="0.8" fill="currentColor" stroke="none" />
-    <circle cx="7" cy="16.5" r="0.8" fill="currentColor" stroke="none" />
-  </svg>
-);
+export const CustomProviderIcon: React.FC<BrandIconProps> = ({
+  size = 14,
+  className,
+  style,
+  colored = false,
+}) => {
+  const strokeColor = colored ? '#38BDF8' : 'currentColor';
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke={strokeColor}
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+      style={{ flexShrink: 0, display: 'inline-block', verticalAlign: 'middle', ...style }}
+    >
+      <rect x="3" y="4" width="18" height="7" rx="2" />
+      <rect x="3" y="13" width="18" height="7" rx="2" />
+      <circle cx="7" cy="7.5" r="0.8" fill={strokeColor} stroke="none" />
+      <circle cx="7" cy="16.5" r="0.8" fill={strokeColor} stroke="none" />
+    </svg>
+  );
+};
 
 export const AiProviderIcon: React.FC<BrandIconProps & { provider: AiProvider }> = ({
   provider,

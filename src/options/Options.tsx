@@ -71,7 +71,7 @@ const NAV_SECTIONS: ReadonlyArray<{
   { id: 'shortcuts', label: 'Shortcuts', Icon: Keyboard },
 ];
 
-const AI_PROVIDERS: readonly AiProvider[] = ['anthropic', 'mistral', 'openai', 'custom'];
+const AI_PROVIDERS: readonly AiProvider[] = ['mistral', 'anthropic', 'openai', 'custom'];
 
 interface RuntimeOkResponse {
   ok: true;
@@ -2259,7 +2259,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                               />
                             )}
                             <span className="segmented-label">
-                              <AiProviderIcon provider={providerId} size={13} />
+                              <AiProviderIcon provider={providerId} size={13} colored={isActive} />
                               <span>{preset.label}</span>
                             </span>
                           </button>
@@ -2399,7 +2399,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                       className="field-label"
                       style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
                     >
-                      <AiProviderIcon provider={settings.aiProvider} size={12.5} />
+                      <AiProviderIcon provider={settings.aiProvider} size={12.5} colored />
                       <span>{aiPreset.label} API key</span>
                     </label>
                     <div className="input-group">
