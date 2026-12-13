@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
 import {
   Activity,
   Pause,
@@ -189,14 +190,40 @@ function interpolateBox(
 export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = false }) => {
   const durationMs = Math.max(clip.durationMs, 1);
   const [playing, setPlaying] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const [speedIdx, setSpeedIdx] = useState<number>(2); // 1x default
   const [currentTime, setCurrentTime] = useState(0);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const chartRef = useRef<HTMLDivElement | null>(null);
   const scrubbingRef = useRef(false);
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null);
+  const [liveViewport, setLiveViewport] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : Math.max(1, clip.viewport.width),
+    h: typeof window !== 'undefined' ? Math.max(1, window.innerHeight) : Math.max(1, clip.viewport.height),
+  }));
   const uniqueId = useId();
   const safeId = uniqueId.replace(/:/g, '');
   const speedLayoutId = `pinpr-motion-speed-${safeId}`;
   const gridPatternId = `pinpr-stage-grid-${safeId}`;
+
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const target = el.closest('.pinpr-root') ?? document.body;
+    setPortalTarget(target);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setLiveViewport({
+        w: Math.max(1, window.innerWidth),
+        h: Math.max(1, window.innerHeight),
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const speed: PlaybackSpeed = SPEEDS[speedIdx] ?? 1;
 
@@ -335,6 +362,32 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
       .join(' ');
   }, [clip.pointer, currentTime, currentPointer, stageW, stageH]);
 
+  const fullViewportTrailPath = useMemo(() => {
+    if (clip.pointer.length < 2) return '';
+    return clip.pointer
+      .map(
+        (p, idx) =>
+          `${idx === 0 ? 'M' : 'L'} ${(p.x * liveViewport.w).toFixed(1)} ${(p.y * liveViewport.h).toFixed(1)}`
+      )
+      .join(' ');
+  }, [clip.pointer, liveViewport.w, liveViewport.h]);
+
+  const activeViewportTrailPath = useMemo(() => {
+    const pts = clip.pointer.filter((p) => p.t <= currentTime);
+    if (currentPointer) pts.push(currentPointer);
+    if (pts.length < 2) return '';
+    return pts
+      .map(
+        (p, idx) =>
+          `${idx === 0 ? 'M' : 'L'} ${(p.x * liveViewport.w).toFixed(1)} ${(p.y * liveViewport.h).toFixed(1)}`
+      )
+      .join(' ');
+  }, [clip.pointer, currentTime, currentPointer, liveViewport.w, liveViewport.h]);
+
+  const hasVisualTelemetry = clip.pointer.length > 0 || (clip.trackedBoxes?.length ?? 0) > 0;
+  const showViewportReplay =
+    hasVisualTelemetry && Boolean(portalTarget) && (playing || isScrubbing || currentTime > 0);
+
   // Chart calculations
   const chartW = 340;
   const chartH = 62;
@@ -360,7 +413,106 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
     activeFrameDelta > 25 ? '#EF4444' : activeFrameDelta > 18 ? '#F59E0B' : '#10B981';
 
   return (
-    <div className="pinpr-motion">
+    <div ref={rootRef} className="pinpr-motion">
+      {/* Live full-viewport ghost replay overlay projected onto the actual page */}
+      {showViewportReplay &&
+        portalTarget &&
+        createPortal(
+          <div className="pinpr-motion-viewport-overlay" aria-hidden="true">
+            <svg
+              viewBox={`0 0 ${liveViewport.w} ${liveViewport.h}`}
+              style={{ width: '100%', height: '100%', display: 'block' }}
+            >
+              {fullViewportTrailPath && (
+                <path
+                  d={fullViewportTrailPath}
+                  fill="none"
+                  stroke="rgba(250, 82, 15, 0.24)"
+                  strokeWidth="2"
+                  strokeDasharray="5 5"
+                  strokeLinecap="round"
+                />
+              )}
+
+              {currentBox && (
+                <rect
+                  x={(currentBox.x / vpW) * liveViewport.w}
+                  y={(currentBox.y / vpH) * liveViewport.h}
+                  width={Math.max(8, (currentBox.w / vpW) * liveViewport.w)}
+                  height={Math.max(8, (currentBox.h / vpH) * liveViewport.h)}
+                  rx="6"
+                  fill="rgba(56, 189, 248, 0.12)"
+                  stroke="#38BDF8"
+                  strokeWidth="2"
+                  opacity={clamp(currentBox.opacity, 0.18, 0.95)}
+                />
+              )}
+
+              {activeViewportTrailPath && (
+                <path
+                  d={activeViewportTrailPath}
+                  fill="none"
+                  stroke="#FA520F"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  opacity="0.88"
+                />
+              )}
+
+              {activeClicks.map((c, idx) => {
+                const progress = clamp((currentTime - c.t) / 360, 0, 1);
+                return (
+                  <circle
+                    key={`vp-${c.t}-${idx}`}
+                    cx={c.x * liveViewport.w}
+                    cy={c.y * liveViewport.h}
+                    r={8 + progress * 26}
+                    fill="rgba(250, 82, 15, 0.12)"
+                    stroke="#FA520F"
+                    strokeWidth="2.4"
+                    opacity={1 - progress}
+                  />
+                );
+              })}
+
+              {currentPointer && (
+                <g>
+                  <circle
+                    cx={currentPointer.x * liveViewport.w}
+                    cy={currentPointer.y * liveViewport.h}
+                    r="13"
+                    fill="rgba(250, 82, 15, 0.2)"
+                  />
+                  <circle
+                    cx={currentPointer.x * liveViewport.w}
+                    cy={currentPointer.y * liveViewport.h}
+                    r="6.5"
+                    fill="#FA520F"
+                    stroke="#ffffff"
+                    strokeWidth="2"
+                  />
+                </g>
+              )}
+
+              {activeBurst && (
+                <rect
+                  x="2"
+                  y="2"
+                  width={Math.max(0, liveViewport.w - 4)}
+                  height={Math.max(0, liveViewport.h - 4)}
+                  rx="8"
+                  fill="none"
+                  stroke="#F59E0B"
+                  strokeWidth="3"
+                  opacity={clamp(1 - activeBurst.age / 240, 0.12, 0.65)}
+                />
+              )}
+            </svg>
+          </div>,
+          portalTarget
+        )}
+
       {/* Metrics strip */}
       <div className="pinpr-motion-metrics">
         <div className="pinpr-metric-tile">
@@ -404,127 +556,132 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
         </div>
       </div>
 
-      {/* Mini-Viewport Playback Stage */}
-      {!compact && (
-        <div
-          className="pinpr-motion-stage"
-          style={{ aspectRatio: `${stageW} / ${stageH}` }}
+      {/* Mini-Viewport Playback Stage (shown in both full and compact composer modes) */}
+      <div
+        className={`pinpr-motion-stage ${compact ? 'pinpr-motion-stage--compact' : ''}`}
+        style={{ aspectRatio: `${stageW} / ${stageH}` }}
+      >
+        <svg
+          viewBox={`0 0 ${stageW} ${stageH}`}
+          preserveAspectRatio="xMidYMid meet"
+          style={{ width: '100%', height: '100%', display: 'block' }}
         >
-          <svg
-            viewBox={`0 0 ${stageW} ${stageH}`}
-            style={{ width: '100%', height: '100%', display: 'block' }}
-          >
-            {/* Subtle viewport grid */}
-            <defs>
-              <pattern id={gridPatternId} width="20" height="20" patternUnits="userSpaceOnUse">
-                <path
-                  d="M 20 0 L 0 0 0 20"
-                  fill="none"
-                  stroke="rgba(255,255,255,0.035)"
-                  strokeWidth="1"
-                />
-              </pattern>
-            </defs>
-            <rect width={stageW} height={stageH} fill={`url(#${gridPatternId})`} />
-
-            {/* Full faint pointer path */}
-            {fullTrailPath && (
+          {/* Subtle viewport grid */}
+          <defs>
+            <pattern id={gridPatternId} width="20" height="20" patternUnits="userSpaceOnUse">
               <path
-                d={fullTrailPath}
+                d="M 20 0 L 0 0 0 20"
                 fill="none"
-                stroke="rgba(255,255,255,0.14)"
-                strokeWidth="1.25"
-                strokeDasharray="3 3"
+                stroke="rgba(255,255,255,0.035)"
+                strokeWidth="1"
               />
-            )}
+            </pattern>
+          </defs>
+          <rect width={stageW} height={stageH} fill={`url(#${gridPatternId})`} />
 
-            {/* Tracked element bounding box */}
-            {currentBox && (
-              <g opacity={clamp(currentBox.opacity, 0.12, 1)}>
-                <rect
-                  x={(currentBox.x / vpW) * stageW}
-                  y={(currentBox.y / vpH) * stageH}
-                  width={Math.max(4, (currentBox.w / vpW) * stageW)}
-                  height={Math.max(4, (currentBox.h / vpH) * stageH)}
-                  rx="3"
-                  fill="rgba(56, 189, 248, 0.16)"
-                  stroke="#38BDF8"
-                  strokeWidth="1.4"
-                />
-              </g>
-            )}
+          {/* Full faint pointer path */}
+          {fullTrailPath && (
+            <path
+              d={fullTrailPath}
+              fill="none"
+              stroke="rgba(255,255,255,0.14)"
+              strokeWidth="1.25"
+              strokeDasharray="3 3"
+            />
+          )}
 
-            {/* Active played pointer trail */}
-            {activeTrailPath && (
-              <path
-                d={activeTrailPath}
+          {/* Tracked element bounding box */}
+          {currentBox && (
+            <g opacity={clamp(currentBox.opacity, 0.12, 1)}>
+              <rect
+                x={(currentBox.x / vpW) * stageW}
+                y={(currentBox.y / vpH) * stageH}
+                width={Math.max(4, (currentBox.w / vpW) * stageW)}
+                height={Math.max(4, (currentBox.h / vpH) * stageH)}
+                rx="3"
+                fill="rgba(56, 189, 248, 0.16)"
+                stroke="#38BDF8"
+                strokeWidth="1.4"
+              />
+            </g>
+          )}
+
+          {/* Active played pointer trail */}
+          {activeTrailPath && (
+            <path
+              d={activeTrailPath}
+              fill="none"
+              stroke="#FA520F"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          )}
+
+          {/* Click ripples */}
+          {activeClicks.map((c, idx) => {
+            const progress = clamp((currentTime - c.t) / 360, 0, 1);
+            return (
+              <circle
+                key={`${c.t}-${idx}`}
+                cx={c.x * stageW}
+                cy={c.y * stageH}
+                r={4 + progress * 14}
                 fill="none"
                 stroke="#FA520F"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
+                strokeWidth="1.8"
+                opacity={1 - progress}
               />
-            )}
+            );
+          })}
 
-            {/* Click ripples */}
-            {activeClicks.map((c, idx) => {
-              const progress = clamp((currentTime - c.t) / 360, 0, 1);
-              return (
-                <circle
-                  key={`${c.t}-${idx}`}
-                  cx={c.x * stageW}
-                  cy={c.y * stageH}
-                  r={4 + progress * 14}
-                  fill="none"
-                  stroke="#FA520F"
-                  strokeWidth="1.8"
-                  opacity={1 - progress}
-                />
-              );
-            })}
-
-            {/* Live pointer dot */}
-            {currentPointer && (
-              <g>
-                <circle
-                  cx={currentPointer.x * stageW}
-                  cy={currentPointer.y * stageH}
-                  r="4.5"
-                  fill="#FA520F"
-                  stroke="#ffffff"
-                  strokeWidth="1.5"
-                />
-              </g>
-            )}
-
-            {/* Mutation burst edge pulse */}
-            {activeBurst && (
-              <rect
-                x="1"
-                y="1"
-                width={stageW - 2}
-                height={stageH - 2}
-                rx="6"
-                fill="none"
-                stroke="#F59E0B"
-                strokeWidth="2"
-                opacity={clamp(1 - activeBurst.age / 240, 0.15, 0.9)}
+          {/* Live pointer dot */}
+          {currentPointer && (
+            <g>
+              <circle
+                cx={currentPointer.x * stageW}
+                cy={currentPointer.y * stageH}
+                r="4.5"
+                fill="#FA520F"
+                stroke="#ffffff"
+                strokeWidth="1.5"
               />
-            )}
-          </svg>
-
-          <span className="pinpr-motion-stage-label">
-            {clip.trackedLabel ? `Track: ${clip.trackedLabel}` : `${vpW}×${vpH}`}
-          </span>
-
-          {activeBurst && (
-            <span className="pinpr-motion-burst-pill">
-              <Zap size={9} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 2 }} />
-              {activeBurst.count} DOM mut
-            </span>
+            </g>
           )}
-        </div>
-      )}
+
+          {/* Mutation burst edge pulse */}
+          {activeBurst && (
+            <rect
+              x="1"
+              y="1"
+              width={stageW - 2}
+              height={stageH - 2}
+              rx="6"
+              fill="none"
+              stroke="#F59E0B"
+              strokeWidth="2"
+              opacity={clamp(1 - activeBurst.age / 240, 0.15, 0.9)}
+            />
+          )}
+        </svg>
+
+        {!hasVisualTelemetry && (
+          <span className="pinpr-motion-stage-empty">
+            No pointer movement captured in this clip
+          </span>
+        )}
+
+        <span className="pinpr-motion-stage-label">
+          {clip.trackedLabel ? `Track: ${clip.trackedLabel}` : `${vpW}×${vpH}`}
+        </span>
+
+        {activeBurst && (
+          <span className="pinpr-motion-burst-pill">
+            <Zap size={9} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 2 }} />
+            {activeBurst.count} DOM mut
+          </span>
+        )}
+      </div>
 
       {/* Interactive Frame-Time Bar Chart */}
       <div
@@ -535,6 +692,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
         onPointerDown={(e) => {
           e.stopPropagation();
           scrubbingRef.current = true;
+          setIsScrubbing(true);
           try {
             e.currentTarget.setPointerCapture(e.pointerId);
           } catch {
@@ -550,6 +708,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
         onPointerUp={(e) => {
           if (!scrubbingRef.current) return;
           scrubbingRef.current = false;
+          setIsScrubbing(false);
           try {
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
@@ -561,6 +720,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
         onPointerCancel={(e) => {
           if (!scrubbingRef.current) return;
           scrubbingRef.current = false;
+          setIsScrubbing(false);
           try {
             if (e.currentTarget.hasPointerCapture(e.pointerId)) {
               e.currentTarget.releasePointerCapture(e.pointerId);
@@ -639,24 +799,15 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
           <motion.button
             type="button"
             className="pinpr-btn pinpr-btn--secondary pinpr-btn--sm pinpr-motion-btn"
-            style={{ minWidth: 62 }}
+            style={{ minWidth: 66 }}
             whileTap={{ scale: 0.96 }}
             onClick={() => setPlaying((p) => !p)}
             title={playing ? 'Pause' : 'Play'}
           >
-            <AnimatePresence mode="popLayout" initial={false}>
-              <motion.span
-                key={playing ? 'pause' : 'play'}
-                initial={{ opacity: 0, scale: 0.88 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.88 }}
-                transition={{ type: 'spring', duration: 0.18, bounce: 0 }}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
-              >
-                {playing ? <Pause size={12} /> : <Play size={12} />}
-                <span>{playing ? 'Pause' : 'Play'}</span>
-              </motion.span>
-            </AnimatePresence>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              {playing ? <Pause size={12} /> : <Play size={12} />}
+              <span>{playing ? 'Pause' : 'Play'}</span>
+            </span>
           </motion.button>
           <motion.button
             type="button"
@@ -717,6 +868,7 @@ export const MotionPlayer: React.FC<MotionPlayerProps> = ({ clip, compact = fals
                   {isSelected && (
                     <motion.span
                       layoutId={speedLayoutId}
+                      layoutDependency={speedIdx}
                       style={{
                         position: 'absolute',
                         inset: 0,

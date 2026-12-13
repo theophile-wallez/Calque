@@ -1962,6 +1962,28 @@ export const PINPR_STYLES = /* css */ `
   overflow: hidden;
 }
 
+.pinpr-motion-stage--compact {
+  max-height: 118px;
+}
+
+.pinpr-motion-stage-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--pinpr-text-subtle);
+  pointer-events: none;
+}
+
+.pinpr-motion-viewport-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483645;
+  pointer-events: none;
+}
+
 .pinpr-motion-stage-label {
   position: absolute;
   top: 6px;
