@@ -8,6 +8,7 @@ import {
   replayActionSteps,
   type ReplayProgress,
 } from '../content/recorder';
+import { computePinTetherGeometry } from '../content/components/PinPopover';
 import {
   SMART_LEAD_IN_MS,
   SMART_MAX_HOLD_AFTER_MS,
@@ -451,6 +452,30 @@ describe('recorder', () => {
       } finally {
         document.getAnimations = origGetAnimations;
       }
+    });
+  });
+
+  describe('computePinTetherGeometry', () => {
+    const card = { left: 400, top: 200, width: 432, height: 360 };
+
+    it('connects to the left edge when the pin sits to the left of the popover', () => {
+      const tether = computePinTetherGeometry({ x: 300, y: 280 }, card);
+      expect(tether).not.toBeNull();
+      expect(tether?.endX).toBe(400);
+      expect(tether?.endY).toBe(264);
+      expect(tether?.path).toMatch(/^M .+ C .+/);
+    });
+
+    it('connects to the top edge when the popover is dragged below the pin', () => {
+      const tether = computePinTetherGeometry({ x: 600, y: 120 }, card);
+      expect(tether).not.toBeNull();
+      expect(tether?.endY).toBe(200);
+      expect(tether?.endX).toBe(616);
+    });
+
+    it('returns null when the popover is dragged directly over the pin marker', () => {
+      const tether = computePinTetherGeometry({ x: 500, y: 340 }, card);
+      expect(tether).toBeNull();
     });
   });
 });

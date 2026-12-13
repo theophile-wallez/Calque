@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
@@ -12,6 +13,7 @@ import {
   Clock,
   Code2,
   ExternalLink,
+  GripVertical,
   HelpCircle,
   Layers,
   Link2,
@@ -238,6 +240,20 @@ interface PopoverRectState {
   height: number;
 }
 
+function clampPopoverToViewport(
+  left: number,
+  top: number,
+  width: number,
+  height: number
+): PopoverRectState {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const margin = 12;
+  const clampedLeft = Math.max(margin, Math.min(left, vw - width - margin));
+  const clampedTop = Math.max(margin, Math.min(top, vh - height - margin));
+  return { left: clampedLeft, top: clampedTop, width, height };
+}
+
 function computePopoverCoords(
   position: { x: number; y: number },
   width: number,
@@ -248,19 +264,107 @@ function computePopoverCoords(
   const margin = 12;
   const bottomSafe = 72; // leave room for toolbar
 
-  let left = position.x + 22;
+  // Leave clear breathing room past the 32×32 teardrop pin marker so the marker & tether stay visible
+  let left = position.x + 48;
   if (left + width > vw - margin) {
-    left = position.x - width - 22;
+    left = position.x - width - 20;
   }
   left = Math.max(margin, Math.min(left, vw - width - margin));
 
-  let top = position.y - 36;
+  let top = position.y - 44;
   if (top + height > vh - bottomSafe) {
     top = vh - height - bottomSafe;
   }
   top = Math.max(margin, top);
 
   return { left, top, width, height };
+}
+
+export interface TetherGeometry {
+  path: string;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+}
+
+/**
+ * Computes a smooth cubic Bezier tether from the center of the 32×32 teardrop
+ * pin marker (whose tip sits at `pinPos`) to the closest facing edge of the
+ * comment popover. Returns `null` when the pin marker lies inside the card.
+ */
+export function computePinTetherGeometry(
+  pinPos: { x: number; y: number },
+  card: PopoverRectState
+): TetherGeometry | null {
+  // `.pinpr-pin-marker` is 32×32 with `transform: translate(0, -100%)`
+  const pinCenterX = pinPos.x + 16;
+  const pinCenterY = pinPos.y - 16;
+  const pinRadius = 17;
+
+  // Hide tether when the pin badge sits underneath the popover card itself
+  const pad = 4;
+  if (
+    pinCenterX >= card.left - pad &&
+    pinCenterX <= card.left + card.width + pad &&
+    pinCenterY >= card.top - pad &&
+    pinCenterY <= card.top + card.height + pad
+  ) {
+    return null;
+  }
+
+  const cardCenterX = card.left + card.width / 2;
+  const cardCenterY = card.top + card.height / 2;
+  const dx = pinCenterX - cardCenterX;
+  const dy = pinCenterY - cardCenterY;
+  const normX = Math.abs(dx) / Math.max(1, card.width / 2);
+  const normY = Math.abs(dy) / Math.max(1, card.height / 2);
+  const cornerInset = 22;
+
+  let endX: number;
+  let endY: number;
+  let horizontal: boolean;
+
+  if (normX >= normY) {
+    horizontal = true;
+    endX = dx < 0 ? card.left : card.left + card.width;
+    endY = Math.max(
+      card.top + cornerInset,
+      Math.min(card.top + card.height - cornerInset, pinCenterY)
+    );
+  } else {
+    horizontal = false;
+    endY = dy < 0 ? card.top : card.top + card.height;
+    endX = Math.max(
+      card.left + cornerInset,
+      Math.min(card.left + card.width - cornerInset, pinCenterX)
+    );
+  }
+
+  const vx = endX - pinCenterX;
+  const vy = endY - pinCenterY;
+  const dist = Math.hypot(vx, vy);
+  if (dist <= pinRadius + 4) {
+    return null;
+  }
+
+  const startX = pinCenterX + (vx / dist) * pinRadius;
+  const startY = pinCenterY + (vy / dist) * pinRadius;
+
+  const spanX = endX - startX;
+  const spanY = endY - startY;
+  const cp1x = horizontal ? startX + spanX * 0.45 : startX;
+  const cp1y = horizontal ? startY : startY + spanY * 0.45;
+  const cp2x = horizontal ? endX - spanX * 0.45 : endX;
+  const cp2y = horizontal ? endY : endY - spanY * 0.45;
+
+  const path = `M ${startX.toFixed(1)} ${startY.toFixed(1)} C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`;
+  return { path, startX, startY, endX, endY };
+}
+
+function isInteractiveHeaderTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  return Boolean(target.closest('button, a, input, textarea, select, [role="button"]'));
 }
 
 interface MorphLabelProps {
@@ -271,21 +375,25 @@ interface MorphLabelProps {
 const MorphLabel: React.FC<MorphLabelProps> = ({ stateKey, children }) => (
   <span
     style={{
-      display: 'inline-flex',
+      display: 'inline-grid',
       alignItems: 'center',
-      justifyContent: 'center',
-      position: 'relative',
+      justifyItems: 'center',
       overflow: 'hidden',
     }}
   >
-    <AnimatePresence mode="popLayout" initial={false}>
+    <AnimatePresence mode="sync" initial={false}>
       <motion.span
         key={stateKey}
-        initial={{ opacity: 0, y: -8 }}
+        initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: 8 }}
-        transition={{ type: 'spring', duration: 0.26, bounce: 0 }}
-        style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+        exit={{ opacity: 0, y: 6 }}
+        transition={{ type: 'spring', duration: 0.24, bounce: 0 }}
+        style={{
+          gridArea: '1 / 1',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 5,
+        }}
       >
         {children}
       </motion.span>
@@ -295,9 +403,107 @@ const MorphLabel: React.FC<MorphLabelProps> = ({ stateKey, children }) => (
 
 export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null);
   const [coords, setCoords] = useState<PopoverRectState>(() =>
-    computePopoverCoords(props.position, 392, 360)
+    computePopoverCoords(props.position, 432, 390)
   );
+  const [manualPos, setManualPos] = useState<{ left: number; top: number } | null>(null);
+  const manualPosRef = useRef<{ left: number; top: number } | null>(null);
+  manualPosRef.current = manualPos;
+  const [isDragging, setIsDragging] = useState(false);
+  const dragSessionRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startLeft: number;
+    startTop: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
+    w: typeof window !== 'undefined' ? Math.max(1, window.innerWidth) : 1280,
+    h: typeof window !== 'undefined' ? Math.max(1, window.innerHeight) : 800,
+  }));
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!el) return;
+    setPortalTarget(el.closest('.pinpr-root') ?? document.body);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      setViewportSize({
+        w: Math.max(1, window.innerWidth),
+        h: Math.max(1, window.innerHeight),
+      });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleHeaderPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
+      if (isInteractiveHeaderTarget(e.target)) return;
+      e.stopPropagation();
+
+      const el = cardRef.current;
+      const width = el?.offsetWidth || coords.width || 432;
+      const height = el?.offsetHeight || coords.height || 390;
+
+      dragSessionRef.current = {
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startLeft: coords.left,
+        startTop: coords.top,
+        width,
+        height,
+      };
+      setIsDragging(true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+    },
+    [coords.left, coords.top, coords.width, coords.height]
+  );
+
+  const handleHeaderPointerMove = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || e.pointerId !== session.pointerId) return;
+    e.stopPropagation();
+    const rawLeft = session.startLeft + (e.clientX - session.startClientX);
+    const rawTop = session.startTop + (e.clientY - session.startClientY);
+    const clamped = clampPopoverToViewport(rawLeft, rawTop, session.width, session.height);
+    manualPosRef.current = { left: clamped.left, top: clamped.top };
+    setManualPos({ left: clamped.left, top: clamped.top });
+    setCoords(clamped);
+  }, []);
+
+  const finishHeaderDrag = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    const session = dragSessionRef.current;
+    if (!session || e.pointerId !== session.pointerId) return;
+    dragSessionRef.current = null;
+    setIsDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const handleHeaderDoubleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    if (isInteractiveHeaderTarget(e.target)) return;
+    e.stopPropagation();
+    manualPosRef.current = null;
+    setManualPos(null);
+  }, []);
 
   // Create-mode state
   const [category, setCategory] = useState<PinCategory>(
@@ -389,7 +595,10 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     const clampToViewport = () => {
       const width = el?.offsetWidth || 432;
       const height = el?.offsetHeight || 390;
-      const next = computePopoverCoords(props.position, width, height);
+      const dragged = manualPosRef.current;
+      const next = dragged
+        ? clampPopoverToViewport(dragged.left, dragged.top, width, height)
+        : computePopoverCoords(props.position, width, height);
       setCoords((prev) =>
         prev.left === next.left &&
         prev.top === next.top &&
@@ -414,6 +623,10 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     props.position.x,
     props.position.y,
     props.mode,
+    manualPos?.left,
+    manualPos?.top,
+    viewportSize.w,
+    viewportSize.h,
     viewPinId,
     stepsExpanded,
     editingPending,
@@ -426,6 +639,84 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   const originX = Math.max(0, Math.min(coords.width, Math.round(props.position.x - coords.left)));
   const originY = Math.max(0, Math.min(coords.height, Math.round(props.position.y - coords.top)));
   const transformOrigin = `${originX}px ${originY}px`;
+
+  const showAnchorLink = props.mode === 'create' || props.isResolvedOnPage;
+  const tetherColor =
+    props.mode === 'create'
+      ? (props.anchor.drawing?.color ?? '#FA520F')
+      : props.pin.isPending
+        ? '#F59E0B'
+        : props.pin.status === 'fixed'
+          ? '#A855F7'
+          : props.pin.status === 'resolved'
+            ? '#10B981'
+            : (props.pin.anchor.drawing?.color ?? '#FA520F');
+  const tetherGeometry = showAnchorLink ? computePinTetherGeometry(props.position, coords) : null;
+
+  const anchorPortal =
+    portalTarget && showAnchorLink
+      ? createPortal(
+          <div className="pinpr-popover-anchor-layer" aria-hidden="true">
+            {tetherGeometry && (
+              <svg
+                className="pinpr-popover-tether-svg"
+                viewBox={`0 0 ${viewportSize.w} ${viewportSize.h}`}
+              >
+                <path
+                  d={tetherGeometry.path}
+                  fill="none"
+                  stroke="rgba(10, 11, 15, 0.5)"
+                  strokeWidth="4"
+                  strokeLinecap="round"
+                />
+                <path
+                  d={tetherGeometry.path}
+                  fill="none"
+                  stroke={tetherColor}
+                  strokeWidth={isDragging ? '2.1' : '1.75'}
+                  strokeLinecap="round"
+                  opacity={isDragging ? 0.96 : 0.8}
+                />
+                <circle
+                  cx={tetherGeometry.endX}
+                  cy={tetherGeometry.endY}
+                  r="3.5"
+                  fill={tetherColor}
+                  stroke="#0f1014"
+                  strokeWidth="1.4"
+                />
+              </svg>
+            )}
+
+            {props.mode === 'create' && (
+              <div
+                className="pinpr-pin-anchor pinpr-pin-anchor--draft"
+                style={{ left: props.position.x, top: props.position.y }}
+              >
+                <span
+                  className="pinpr-draft-pin-tip"
+                  style={{ backgroundColor: tetherColor }}
+                />
+                <motion.div
+                  className="pinpr-pin-marker pinpr-pin-marker--draft"
+                  style={{
+                    backgroundColor: tetherColor,
+                    borderColor: tetherColor,
+                  }}
+                  initial={{ opacity: 0, scale: 0.72 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.8 }}
+                  transition={{ type: 'spring', duration: 0.28, bounce: 0.2 }}
+                >
+                  <span className="pinpr-pin-pulse pinpr-pin-pulse--draft" style={{ borderColor: tetherColor }} />
+                  <span>{getInitials(props.author)}</span>
+                </motion.div>
+              </div>
+            )}
+          </div>,
+          portalTarget
+        )
+      : null;
 
   if (props.mode === 'create') {
     const canSubmit = body.trim().length > 0;
@@ -456,39 +747,54 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
     };
 
     return (
-      <motion.div
-        ref={cardRef}
-        className="pinpr-popover"
-        style={{
-          left: coords.left,
-          top: coords.top,
-          transformOrigin,
-        }}
-        initial={{ opacity: 0, scale: 0.96, y: 4 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{
-          opacity: 0,
-          scale: 0.96,
-          y: 2,
-          transition: { duration: 0.13, ease: POPOVER_EASE },
-        }}
-        transition={{ duration: 0.2, ease: POPOVER_EASE }}
-        onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="pinpr-popover-header">
-          <div className="pinpr-popover-header-left">
-            <span className="pinpr-pill pinpr-pill--open">
-              {props.anchor.drawing
-                ? 'New Drawing'
-                : props.anchor.region
-                  ? 'New Region Pin'
-                  : 'New Pin'}
-            </span>
-            <span style={{ fontSize: 11.5, color: 'var(--pinpr-text-muted)' }}>
-              as <strong style={{ color: 'var(--pinpr-text)' }}>{props.author}</strong>
-            </span>
-          </div>
+      <>
+        {anchorPortal}
+        <motion.div
+          ref={cardRef}
+          className={`pinpr-popover ${isDragging ? 'pinpr-popover--dragging' : ''}`}
+          style={{
+            left: coords.left,
+            top: coords.top,
+            transformOrigin,
+          }}
+          initial={{ opacity: 0, scale: 0.96, y: 4 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{
+            opacity: 0,
+            scale: 0.96,
+            y: 2,
+            transition: { duration: 0.13, ease: POPOVER_EASE },
+          }}
+          transition={{ duration: 0.2, ease: POPOVER_EASE }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            className={`pinpr-popover-header pinpr-popover-header--draggable ${
+              isDragging ? 'pinpr-popover-header--dragging' : ''
+            }`}
+            title={manualPos ? 'Drag to move · Double-click to reset position' : 'Drag to move'}
+            onPointerDown={handleHeaderPointerDown}
+            onPointerMove={handleHeaderPointerMove}
+            onPointerUp={finishHeaderDrag}
+            onPointerCancel={finishHeaderDrag}
+            onDoubleClick={handleHeaderDoubleClick}
+          >
+            <div className="pinpr-popover-header-left">
+              <span className="pinpr-popover-drag-grip" aria-hidden="true">
+                <GripVertical size={13} />
+              </span>
+              <span className="pinpr-pill pinpr-pill--open">
+                {props.anchor.drawing
+                  ? 'New Drawing'
+                  : props.anchor.region
+                    ? 'New Region Pin'
+                    : 'New Pin'}
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--pinpr-text-muted)' }}>
+                as <strong style={{ color: 'var(--pinpr-text)' }}>{props.author}</strong>
+              </span>
+            </div>
           <div className="pinpr-popover-header-right">
             <button
               type="button"
@@ -545,6 +851,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
                   {isActive && (
                     <motion.span
                       layoutId="pinpr-cat-active"
+                      layoutDependency={category}
                       style={{
                         position: 'absolute',
                         inset: 0,
@@ -760,6 +1067,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
           </div>
         </div>
       </motion.div>
+      </>
     );
   }
 
@@ -833,28 +1141,43 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
   };
 
   return (
-    <motion.div
-      ref={cardRef}
-      className="pinpr-popover"
-      style={{
-        left: coords.left,
-        top: coords.top,
-        transformOrigin,
-      }}
-      initial={{ opacity: 0, scale: 0.96, y: 4 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{
-        opacity: 0,
-        scale: 0.96,
-        y: 2,
-        transition: { duration: 0.13, ease: POPOVER_EASE },
-      }}
-      transition={{ duration: 0.2, ease: POPOVER_EASE }}
-      onPointerDown={(e) => e.stopPropagation()}
-      onClick={(e) => e.stopPropagation()}
-    >
-      <div className="pinpr-popover-header">
-        <div className="pinpr-popover-header-left" style={{ flexWrap: 'wrap' }}>
+    <>
+      {anchorPortal}
+      <motion.div
+        ref={cardRef}
+        className={`pinpr-popover ${isDragging ? 'pinpr-popover--dragging' : ''}`}
+        style={{
+          left: coords.left,
+          top: coords.top,
+          transformOrigin,
+        }}
+        initial={{ opacity: 0, scale: 0.96, y: 4 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{
+          opacity: 0,
+          scale: 0.96,
+          y: 2,
+          transition: { duration: 0.13, ease: POPOVER_EASE },
+        }}
+        transition={{ duration: 0.2, ease: POPOVER_EASE }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div
+          className={`pinpr-popover-header pinpr-popover-header--draggable ${
+            isDragging ? 'pinpr-popover-header--dragging' : ''
+          }`}
+          title={manualPos ? 'Drag to move · Double-click to reset position' : 'Drag to move'}
+          onPointerDown={handleHeaderPointerDown}
+          onPointerMove={handleHeaderPointerMove}
+          onPointerUp={finishHeaderDrag}
+          onPointerCancel={finishHeaderDrag}
+          onDoubleClick={handleHeaderDoubleClick}
+        >
+          <div className="pinpr-popover-header-left" style={{ flexWrap: 'wrap' }}>
+            <span className="pinpr-popover-drag-grip" aria-hidden="true">
+              <GripVertical size={13} />
+            </span>
           {isPending ? (
             <span className="calque-pending-badge">
               <Clock size={10} />
@@ -1343,6 +1666,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
             <motion.button
               type="button"
               layout
+              layoutDependency={confirmDelete}
               style={{ borderRadius: confirmDelete ? 6 : 7 }}
               transition={{ type: 'spring', duration: 0.26, bounce: 0 }}
               className={
@@ -1365,6 +1689,7 @@ export const PinPopover: React.FC<PinPopoverProps> = (props) => {
           </div>
         </div>
       )}
-    </motion.div>
+      </motion.div>
+    </>
   );
 };

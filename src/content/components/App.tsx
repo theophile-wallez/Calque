@@ -1542,6 +1542,28 @@ const AppInner: React.FC<AppProps> = ({
     return null;
   }, [draftPin, layoutTick]);
 
+  // Project live viewport position for an open draft pin (tracks scroll/resize)
+  const activeDraftPosition = useMemo<{ x: number; y: number }>(() => {
+    void layoutTick;
+    if (!draftPin) return { x: 0, y: 0 };
+    if (draftPin.element && draftPin.element.isConnected) {
+      const projected = projectResolvedElement(draftPin.element, draftPin.anchor, 'exact', 1);
+      if (projected.drawingGeometry) {
+        return projected.drawingGeometry.badge;
+      }
+      if (projected.regionRect) {
+        return {
+          x: projected.regionRect.x + projected.regionRect.width,
+          y: projected.regionRect.y,
+        };
+      }
+      if (projected.pinPoint) {
+        return projected.pinPoint;
+      }
+    }
+    return draftPin.position;
+  }, [draftPin, layoutTick]);
+
   // Finalize a captured motion clip (used by both manual stop and MotionRecorder onAutoStop)
   const finishMotionRecording = useCallback(
     (clip: MotionClip) => {
@@ -4204,7 +4226,7 @@ const AppInner: React.FC<AppProps> = ({
               mode="create"
               anchor={draftPin.anchor}
               context={draftPin.context}
-              position={draftPin.position}
+              position={activeDraftPosition}
               recentSteps={draftPin.recentSteps}
               attachedMotionClip={pendingMotionClip}
               author={currentAuthor}

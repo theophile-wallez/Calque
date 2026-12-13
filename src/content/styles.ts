@@ -1274,6 +1274,53 @@ export const PINPR_STYLES = /* css */ `
   border: 1px solid var(--pinpr-border-strong);
   box-shadow: var(--pinpr-shadow-card);
   overflow: hidden;
+  transition: box-shadow 140ms ease, border-color 140ms ease;
+}
+
+.pinpr-popover--dragging {
+  border-color: rgba(250, 82, 15, 0.42);
+  box-shadow: 0 26px 64px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(250, 82, 15, 0.2);
+}
+
+.pinpr-popover-anchor-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2147483645;
+}
+
+.pinpr-popover-tether-svg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+
+.pinpr-pin-anchor--draft {
+  z-index: 2147483646;
+}
+
+.pinpr-draft-pin-tip {
+  position: absolute;
+  left: -3px;
+  bottom: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.95), 0 2px 6px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+}
+
+.pinpr-pin-marker--draft {
+  pointer-events: none;
+  color: #ffffff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 0 2px rgba(255, 255, 255, 0.95);
+}
+
+.pinpr-pin-pulse--draft {
+  animation-duration: 1.8s;
 }
 
 .pinpr-popover-header {
@@ -1284,6 +1331,33 @@ export const PINPR_STYLES = /* css */ `
   padding: 14px 18px;
   border-bottom: 1px solid var(--pinpr-border);
   background: rgba(255, 255, 255, 0.02);
+}
+
+.pinpr-popover-header--draggable {
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.pinpr-popover-header--dragging {
+  cursor: grabbing;
+}
+
+.pinpr-popover-drag-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--pinpr-text-subtle);
+  margin-left: -6px;
+  margin-right: -2px;
+  opacity: 0.65;
+  transition: opacity 140ms ease, color 140ms ease;
+}
+
+.pinpr-popover-header--draggable:hover .pinpr-popover-drag-grip,
+.pinpr-popover-header--dragging .pinpr-popover-drag-grip {
+  opacity: 1;
+  color: var(--pinpr-text);
 }
 
 .pinpr-popover-header-left {
