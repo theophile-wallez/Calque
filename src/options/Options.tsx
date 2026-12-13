@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { getAiOriginPattern } from '../background/ai-client';
-import { GitHubIcon, LinearIcon } from '../shared/BrandIcons';
+import { AiProviderIcon, GitHubIcon, LinearIcon } from '../shared/BrandIcons';
 import { saveSettings as saveSettingsDirect } from '../shared/storage';
 import type {
   AiProvider,
@@ -220,7 +220,14 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
   // Optional BYOK AI state
   const [aiApiKeyInput, setAiApiKeyInput] = useState<string>(boot.aiApiKey);
   const [aiModelInput, setAiModelInput] = useState<string>(boot.aiModel);
+  const [customAiModelMode, setCustomAiModelMode] = useState<boolean>(() => {
+    const preset = AI_PROVIDER_PRESETS[boot.aiProvider];
+    if (preset.modelSuggestions.length === 0) return true;
+    const trimmed = boot.aiModel.trim();
+    return trimmed.length > 0 && !preset.modelSuggestions.some((m) => m.id === trimmed);
+  });
   const [aiBaseUrlInput, setAiBaseUrlInput] = useState<string>(boot.aiBaseUrl);
+  const aiModelInputRef = useRef<HTMLInputElement | null>(null);
   const [showAiKey, setShowAiKey] = useState<boolean>(false);
   const [testingAi, setTestingAi] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -323,6 +330,13 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
         setLinearApiKeyInput(res.settings.linearApiKey);
         setAiApiKeyInput(res.settings.aiApiKey);
         setAiModelInput(res.settings.aiModel);
+        const loadedAiPreset = AI_PROVIDER_PRESETS[res.settings.aiProvider];
+        const loadedModel = res.settings.aiModel.trim();
+        setCustomAiModelMode(
+          loadedAiPreset.modelSuggestions.length === 0 ||
+            (loadedModel.length > 0 &&
+              !loadedAiPreset.modelSuggestions.some((m) => m.id === loadedModel))
+        );
         setAiBaseUrlInput(res.settings.aiBaseUrl);
         setAuthTab(inferInitialAuthTab(res.settings));
         if (res.settings.githubToken.trim() || res.settings.githubUser) {
@@ -929,6 +943,7 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
     const nextPreset = AI_PROVIDER_PRESETS[provider];
     const nextModel = nextPreset.defaultModel;
     setAiModelInput(nextModel);
+    setCustomAiModelMode(nextPreset.modelSuggestions.length === 0);
     // Clear the previous provider's key and pause AI until the new provider is tested,
     // preventing credentials from one provider from ever being sent to another.
     setAiApiKeyInput('');
@@ -2243,7 +2258,10 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                                 aria-hidden="true"
                               />
                             )}
-                            <span className="segmented-label">{preset.label}</span>
+                            <span className="segmented-label">
+                              <AiProviderIcon provider={providerId} size={13} />
+                              <span>{preset.label}</span>
+                            </span>
                           </button>
                         );
                       })}
@@ -2284,52 +2302,105 @@ export function Options({ initialSettings }: OptionsProps = {}): React.ReactElem
                 )}
 
                 <div className="settings-block">
-                  <label htmlFor="ai-model-input" className="field-label">
-                    Model ID
-                  </label>
-                  <input
-                    id="ai-model-input"
-                    type="text"
-                    className="text-input mono"
-                    placeholder={aiPreset.defaultModel || 'e.g. claude-opus-5-5'}
-                    value={aiModelInput}
-                    disabled={testingAi}
-                    onChange={(e) => handleAiModelChange(e.target.value)}
-                    autoComplete="off"
-                  />
-                  {aiPreset.modelSuggestions.length > 0 && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        gap: 6,
-                        marginTop: 8,
-                      }}
-                    >
-                      {aiPreset.modelSuggestions.map((suggested) => {
-                        const selected = aiModelInput.trim() === suggested;
-                        return (
-                          <button
-                            key={suggested}
-                            type="button"
-                            className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-secondary'}`}
-                            disabled={testingAi}
-                            onClick={() => handleAiModelChange(suggested)}
-                          >
-                            <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}>
-                              {suggested}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  {(() => {
+                    const hasPresets = aiPreset.modelSuggestions.length > 0;
+                    const trimmedModel = aiModelInput.trim();
+                    const matchedPreset = aiPreset.modelSuggestions.find(
+                      (m) => m.id === trimmedModel
+                    );
+                    const showCustomInput =
+                      !hasPresets || customAiModelMode || (trimmedModel.length > 0 && !matchedPreset);
+
+                    return (
+                      <>
+                        <div className="model-field-head">
+                          <label htmlFor="ai-model-input" className="field-label" style={{ marginBottom: 0 }}>
+                            {hasPresets ? 'Model' : 'Model ID'}
+                          </label>
+                          {matchedPreset && !customAiModelMode && (
+                            <span className="model-id-caption">{matchedPreset.id}</span>
+                          )}
+                        </div>
+
+                        {hasPresets && (
+                          <div className="model-pills" role="group" aria-label="Model presets">
+                            {aiPreset.modelSuggestions.map((option) => {
+                              const selected = !customAiModelMode && trimmedModel === option.id;
+                              return (
+                                <button
+                                  key={option.id}
+                                  type="button"
+                                  className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-secondary'}`}
+                                  title={option.id}
+                                  aria-pressed={selected}
+                                  disabled={testingAi}
+                                  onClick={() => {
+                                    setCustomAiModelMode(false);
+                                    handleAiModelChange(option.id);
+                                  }}
+                                >
+                                  <span>{option.label}</span>
+                                </button>
+                              );
+                            })}
+                            <button
+                              type="button"
+                              className={`btn btn-sm ${showCustomInput ? 'btn-primary' : 'btn-secondary'}`}
+                              aria-pressed={showCustomInput}
+                              disabled={testingAi}
+                              onClick={() => {
+                                setCustomAiModelMode(true);
+                                window.requestAnimationFrame(() => {
+                                  aiModelInputRef.current?.focus();
+                                  aiModelInputRef.current?.select();
+                                });
+                              }}
+                            >
+                              <span>Custom</span>
+                            </button>
+                          </div>
+                        )}
+
+                        <AnimatePresence initial={false}>
+                          {showCustomInput && (
+                            <motion.div
+                              key="ai-custom-model-input"
+                              initial={hasPresets ? { opacity: 0, height: 0 } : false}
+                              animate={{ opacity: 1, height: 'auto' }}
+                              exit={{ opacity: 0, height: 0 }}
+                              transition={{ duration: 0.16, ease: EASE_OUT }}
+                              style={{ overflow: 'hidden' }}
+                            >
+                              <div style={{ marginTop: hasPresets ? 10 : 6 }}>
+                                <input
+                                  ref={aiModelInputRef}
+                                  id="ai-model-input"
+                                  type="text"
+                                  className="text-input mono"
+                                  placeholder={aiPreset.defaultModel || 'e.g. claude-opus-5-5'}
+                                  value={aiModelInput}
+                                  disabled={testingAi}
+                                  onChange={(e) => handleAiModelChange(e.target.value)}
+                                  autoComplete="off"
+                                />
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="settings-block">
                   <form onSubmit={(e) => void handleTestAndSaveAi(e)}>
-                    <label htmlFor="ai-apikey-input" className="field-label">
-                      {aiPreset.label} API key
+                    <label
+                      htmlFor="ai-apikey-input"
+                      className="field-label"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                    >
+                      <AiProviderIcon provider={settings.aiProvider} size={12.5} />
+                      <span>{aiPreset.label} API key</span>
                     </label>
                     <div className="input-group">
                       <div className="input-wrap">

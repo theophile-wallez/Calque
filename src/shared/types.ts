@@ -8,11 +8,16 @@ export type ReviewSubmissionMode = 'batch' | 'instant';
 
 export type AiProvider = 'anthropic' | 'mistral' | 'openai' | 'custom';
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+}
+
 export interface AiProviderPreset {
   id: AiProvider;
   label: string;
   defaultModel: string;
-  modelSuggestions: readonly string[];
+  modelSuggestions: readonly AiModelOption[];
   defaultBaseUrl: string;
   hostOriginPattern: string;
   apiKeyPlaceholder: string;
@@ -23,7 +28,11 @@ export const AI_PROVIDER_PRESETS: Record<AiProvider, AiProviderPreset> = {
     id: 'anthropic',
     label: 'Anthropic',
     defaultModel: 'claude-opus-5-5',
-    modelSuggestions: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'],
+    modelSuggestions: [
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5' },
+    ],
     defaultBaseUrl: 'https://api.anthropic.com',
     hostOriginPattern: 'https://api.anthropic.com/*',
     apiKeyPlaceholder: 'sk-ant-...',
@@ -32,7 +41,11 @@ export const AI_PROVIDER_PRESETS: Record<AiProvider, AiProviderPreset> = {
     id: 'mistral',
     label: 'Mistral',
     defaultModel: 'mistral-medium-latest',
-    modelSuggestions: ['mistral-medium-latest', 'mistral-small-latest', 'mistral-large-latest'],
+    modelSuggestions: [
+      { id: 'mistral-medium-latest', label: 'Mistral Medium' },
+      { id: 'mistral-small-latest', label: 'Mistral Small' },
+      { id: 'mistral-large-latest', label: 'Mistral Large' },
+    ],
     defaultBaseUrl: 'https://api.mistral.ai/v1',
     hostOriginPattern: 'https://api.mistral.ai/*',
     apiKeyPlaceholder: 'mistral-...',
@@ -41,7 +54,11 @@ export const AI_PROVIDER_PRESETS: Record<AiProvider, AiProviderPreset> = {
     id: 'openai',
     label: 'OpenAI',
     defaultModel: 'gpt-4.1-mini',
-    modelSuggestions: ['gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+    modelSuggestions: [
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 Mini' },
+      { id: 'gpt-4.1', label: 'GPT-4.1' },
+      { id: 'o4-mini', label: 'o4-mini' },
+    ],
     defaultBaseUrl: 'https://api.openai.com/v1',
     hostOriginPattern: 'https://api.openai.com/*',
     apiKeyPlaceholder: 'sk-...',
